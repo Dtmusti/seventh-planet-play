@@ -186,7 +186,7 @@ const GAME_DATA = {
         outpost: { key: "4", name: "Mızrak Muhafız Karakolu", cost: { c: 88, i: 13 }, range: 132, damage: 15, rate: .55, color: "#a9d88b", target: "ground", slow: 1.3, icon: "⚔" },
         // Kryon, sürekli kilitleyen bir hat yerine kısa süreli alan kontrolü
         // sağlar: hedef %35 hıza düşer, dondurma ise kısa ve nadirdir.
-        ice: { key: "5", name: "Kryon Buz Hattı", cost: { c: 98, i: 15 }, range: 177, damage: 5.5, rate: .90, color: "#9feeff", target: "ground", slow: 1.15, slowFactor: .35, freezeChance: .04, freezeDuration: 1.5, splash: 30, icon: "❄" },
+        ice: { key: "5", name: "Kryon Buz Hattı", cost: { c: 98, i: 15 }, range: 177, damage: 5.5, rate: 3, fixedInterval: true, color: "#9feeff", target: "ground", slow: 1.15, slowFactor: .35, freezeChance: .04, freezeDuration: 1.5, splash: 30, icon: "❄" },
         chain: { key: "6", name: "Voltaj Ark Kulesi", cost: { c: 118, i: 19 }, range: 210.6, damage: 18, rate: .64, color: "#be91ff", target: "all", chain: 3, icon: "ϟ" },
         flame: { key: "7", name: "Kül Ejderi Alev Kulesi", cost: { c: 102, i: 16 }, range: 177, damage: 17, splash: 55, rate: .4, color: "#ff6e3e", target: "ground", burn: 2.1, icon: "♨" },
         gamma: { key: "8", name: "Helios Gama Dizisi", cost: { c: 135, i: 22 }, range: 196.2, damage: 55, rate: .76, color: "#8cf68d", target: "all", chain: 2, icon: "☢" },

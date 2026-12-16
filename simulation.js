@@ -294,7 +294,7 @@ function fireTowers(dt) {
     if (t.buff > 0) t.buff -= dt;
     const type = TOWER_TYPES[t.type], perkLevel = state.perks[t.type]?.level || 0, stats = towerStats(t);
     if (t.type === "outpost") return;
-    if (t.cooldown > 0) return;
+    if (t.cooldown > (type.fixedInterval ? 1e-9 : 0)) return;
     const candidates = state.enemies.filter(e => (type.target === "all" || (type.target === "air" ? e.air : !e.air)) && distance(t, e) <= stats.range);
     if (!candidates.length) return;
     const target = chooseTarget(candidates, t);
@@ -302,7 +302,7 @@ function fireTowers(dt) {
     const airDamageMultiplier = t.type === "aegis" && target.air ? (type.airDamageMultiplier || 5) : 1;
     const damage = stats.damage * .85 * (1 + .2 * perkLevel) * (1 + .12 * (state.perks.allDamage?.level || 0)) * (state.buildings.lab ? 1.1 : 1) * (t.type === "sniper" && state.researches.sniperRounds ? 1.2 : 1) * (t.buff > 0 ? 1.35 : 1) * (critical ? 1.75 : 1) * airDamageMultiplier;
     const rateBonus = Math.min(.70, .1 * (state.perks.allRate?.level || 0) + perkModifier("rate", t.type) + bannerModifier("towerRate") + gammaAuraRateBonus(t));
-    const cooldown = Math.max(.12, stats.rate * (1 - rateBonus) * (t.buff > 0 ? .68 : 1));
+    const cooldown = type.fixedInterval ? stats.rate : Math.max(.12, stats.rate * (1 - rateBonus) * (t.buff > 0 ? .68 : 1));
     const projectile = { x: t.x, y: t.y, target, towerType: t.type, level: t.level, lavaDuration: t.type === "artillery" && t.level === 3 ? type.lavaVisualDuration : 0, lavaCells: type.lavaVisualCells, damage, shieldDamage: damage * (1 + (t.level - 1) * .35) * (1 + support.shield + perkModifier("shield", t.type) + bannerModifier("shield")), bypassShield: t.type === "gamma" || (t.level >= 3 && Math.random() < .25), splash: (type.splash || 0) * (t.type === "artillery" ? 1 + .2 * perkLevel : 1) * (1 + perkModifier("splash", t.type)), burn: (type.burn || (t.type === "artillery" ? 1.4 : 0)) * (1 + perkModifier("burn", t.type)), slow: (type.slow || 0) * (t.type === "ice" && state.researches.cryoLattice ? 1.45 : 1) * (1 + perkModifier("slow", t.type)), slowFactor: type.slowFactor || .42, freezeChance: type.freezeChance || 0, freezeDuration: type.freezeDuration || 0, chain: (type.chain || 0) + perkModifier("chain", t.type), expose: (type.expose || 0) * (1 + perkModifier("expose", t.type)), color: critical ? "#fff8a8" : type.color, impactDelay: .16, resolved: false, life: .16, duration: .16 };
     if (t.type === "ice") projectile.kind = "iceStorm";
     if (t.type === "flame") projectile.kind = "flameBreath";
