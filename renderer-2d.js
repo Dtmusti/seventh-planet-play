@@ -920,7 +920,37 @@ function drawFlameBreathProjectile(projectile) {
   ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(reach * .52, -Math.max(7, length * .065) * widthScale, reach * .88, 0); ctx.quadraticCurveTo(reach * .52, Math.max(7, length * .065) * widthScale, 0, 0); ctx.fill();
   ctx.restore();
 }
+// Keep visual playback independent of projectile resolution and damage.
+const tierPlayback = new Map();
+const tierTypes = new Set(["chain","resonator","artillery","ice"]);
+const shotTimeScale = 4;
+let playbackSource;
+function drawTierPlayback() {
+  if (playbackSource !== state.projectiles) {
+    tierPlayback.clear();
+    playbackSource = state.projectiles;
+  }
+  for (const p of state.projectiles) {
+    if (!tierTypes.has(p.towerType) || tierPlayback.has(p)) continue;
+    const duration = p.duration || .16;
+    tierPlayback.set(p, {start:state.gameTime - (duration - p.life), duration});
+  }
+  for (const [p, track] of tierPlayback) {
+    const age = (state.gameTime - track.start) / shotTimeScale;
+    if (p.resolved && !track.impact) track.impact = {...p.target};
+    const target = track.impact || p.target;
+    if (age >= 0 && age < track.duration) {
+      drawTierShot({...p, target, duration:track.duration, life:track.duration-age});
+      continue;
+    }
+    const duration = .22 + p.level * .025;
+    if (p.towerType === "artillery" && age >= track.duration && age < track.duration + duration) {
+      drawEmbers({x:target.x, y:target.y, visualLevel:p.level, duration, life:duration-(age-track.duration)});
+    } else tierPlayback.delete(p);
+  }
+}
 function drawProjectiles() {
+  drawTierPlayback();
   state.projectiles.filter(p => p.life > 0).forEach(p => {
     if (p.kind === "gammaBeam") {
       const duration = p.duration || .16, age = duration - p.life, fade = Math.max(0, Math.min(1, age / .08, p.life / .1));
@@ -934,7 +964,7 @@ function drawProjectiles() {
       });
       return;
     }
-    if (["chain","resonator","artillery","ice"].includes(p.towerType)) return drawTierShot(p);
+    if (tierTypes.has(p.towerType)) return;
     if (p.kind === "flameBreath") return drawFlameBreathProjectile(p);
     if (!state.enemies.includes(p.target)) return;
     const level = p.level || 1, visualScale = 1 + (level - 1) * .28, alpha = Math.max(0, p.life / (p.duration || .16));
@@ -945,7 +975,7 @@ function drawProjectiles() {
     if (p.towerType === "cannon") { const dx = p.target.x - p.x, dy = enemyVisualY(p.target) - p.y, length = Math.hypot(dx, dy) || 1, ux = dx / length, uy = dy / length; ctx.globalAlpha = alpha; ctx.fillStyle = "#fff3bf"; ctx.beginPath(); ctx.arc(p.target.x - ux * 10, enemyVisualY(p.target) - uy * 10, 4 + level * 2, 0, Math.PI * 2); ctx.fill(); }
     ctx.restore();
   });
-  state.effects.forEach(e => { if (e.kind === "lava") return; if(e.visualLevel && e.duration===.22+e.visualLevel*.025 && (e.color===TOWER_TYPES.artillery.color || (e.color==="#fff8a8" && e.radius>=TOWER_TYPES.artillery.splash))) drawEmbers(e); const life = e.duration || .34, intensity = e.visualLevel || 1; ctx.save(); ctx.globalAlpha = Math.min(1, e.life / life); ctx.strokeStyle = e.color; ctx.shadowColor = e.color; ctx.shadowBlur = 5 * intensity; ctx.lineWidth = 3 * (1 + (intensity - 1) * .3); ctx.beginPath(); ctx.arc(e.x, e.y, e.radius * (1 - e.life / life * .25), 0, Math.PI * 2); ctx.stroke(); ctx.restore(); });
+  state.effects.forEach(e => { if (e.kind === "lava") return; const life = e.duration || .34, intensity = e.visualLevel || 1; ctx.save(); ctx.globalAlpha = Math.min(1, e.life / life); ctx.strokeStyle = e.color; ctx.shadowColor = e.color; ctx.shadowBlur = 5 * intensity; ctx.lineWidth = 3 * (1 + (intensity - 1) * .3); ctx.beginPath(); ctx.arc(e.x, e.y, e.radius * (1 - e.life / life * .25), 0, Math.PI * 2); ctx.stroke(); ctx.restore(); });
 }
 function drawLootChests() {
   state.lootChests.forEach(chest => {
