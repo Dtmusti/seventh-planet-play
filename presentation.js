@@ -24,15 +24,11 @@
     const centerByKey = new Map(RESOURCE_CENTERS.map(center => [key(center.q, center.r), center]));
     const pendingKeys = new Set(state.routeSelections.map(cell => key(cell.q, cell.r)));
     const towerKeys = new Set(state.towers.map(tower => tower.cell));
-    const projectileAim = new Map();
-    state.projectiles.forEach(projectile => {
-      if (projectile.target) projectileAim.set(`${projectile.x},${projectile.y}`, enemyPoint(projectile.target));
-    });
     const towerView = tower => tower ? {
       id: idFor(tower, "tower"), type: tower.type, x: tower.x, y: tower.y,
       level: tower.level || 1, color: TOWER_TYPES[tower.type]?.color || "#9eefff",
-      range: towerStats(tower).range, fireFlash: tower.fireFlash || 0, buff: tower.buff || 0,
-      target: enemyPoint(tower.focusTarget) || projectileAim.get(`${tower.x},${tower.y}`) || null,
+      range: towerStats(tower).range, fireFlash: firingTarget(tower) ? tower.fireFlash || 0 : 0, buff: tower.buff || 0,
+      target: enemyPoint(firingTarget(tower)),
       terrain: terrainBonusForTower(tower), selected: tower === selected,
     } : null;
     const selectedBuildType = state.selectedTower || null;
@@ -62,20 +58,20 @@
         freeze: enemy.freeze || 0, slow: enemy.slow || 0, burn: enemy.burn || 0, hit: enemy.hit || 0,
         portalEmpowered: Boolean(enemy.portalEmpowered), angle: enemyAngle(enemy), selected: enemy === state.selectedEnemy,
       })),
-      projectiles: state.projectiles.filter(projectile => projectile.life > 0).map(projectile => ({
+      projectiles: state.projectiles.filter(projectile => projectile.life > 0 && liveShotTarget(projectile)).map(projectile => ({
         id: idFor(projectile, "projectile"), x: projectile.x, y: projectile.y,
-        target: enemyPoint(projectile.target), targets: (projectile.targets || []).map(enemyPoint),
+        target: enemyPoint(liveShotTarget(projectile)), targets: (projectile.targets || []).filter(e=>!e.dead && e.hp>0 && state.enemies.includes(e)).map(enemyPoint),
         towerType: projectile.towerType, kind: projectile.kind || "shot", color: projectile.color,
         level: projectile.level || 1, splash: projectile.splash || 0,
         life: projectile.life, duration: projectile.duration || .16,
       })),
-      effects: state.effects.map(effect => ({
+      effects: state.effects.filter(visibleImpact).map(effect => ({
         id: idFor(effect, "effect"), kind: effect.kind || "impact", x: effect.x, y: effect.y,
         radius: effect.radius || 0, life: effect.life, duration: effect.duration || .34,
         color: effect.color || "#ff8b48", level: effect.visualLevel || 1,
         routeCells: (effect.routeCells || []).map(point),
       })),
-      guards: state.towers.flatMap(tower => (tower.guards || []).filter(guard => guard.hp > 0 && guard.target && state.enemies.includes(guard.target)).map(guard => ({
+      guards: !state.active || state.gameOver || state.health<=0 ? [] : state.towers.flatMap(tower => (tower.guards || []).filter(guard => guard.hp > 0 && guard.target && state.enemies.includes(guard.target)).map(guard => ({
         id: idFor(guard, "guard"), x: guard.x, y: guard.y, hp: guard.hp, maxHp: guard.maxHp,
         strike: guard.strike || 0, level: tower.level, target: enemyPoint(guard.target),
       }))),

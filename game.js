@@ -352,7 +352,7 @@ function restoreGame(campaign = GameSave.load()) {
   });
   state.enemies.forEach(enemy => { if (!enemy.route.length) enemy.route = enemyPaths[0] || []; enemy.baseMaxHp ||= enemy.maxHp; enemy.baseSpeed ||= enemy.speed; enemy.baseShieldMax ??= enemy.shieldMax || 0; enemy.guardBreak ||= 0; enemy.guardHold ||= 0; });
   state.enemies.filter(enemy => enemy.air && enemy.route.length).forEach(enemy => Object.assign(enemy, getPointAlongPath(enemy.progress, enemy.route)));
-  state.spawns = cloneSaveData(snapshot.spawns || []); state.effects = cloneSaveData(snapshot.effects || []); state.projectiles = [];
+  state.spawns = cloneSaveData(snapshot.spawns || []); state.effects = cloneSaveData(snapshot.effects || []); endTowerAttacks();
   state.selectedTower = null; state.selectedBuilding = null; state.focusedTower = null; state.hoverTower = null; state.selectedEnemy = null; state.aimPoint = null; state.terrainScan = null;
   state.pendingTower = null; state.pendingCenter = null; state.buildPreviewPoint = null; state.buildingPreviewPoint = null; state.upgradePreviewTower = null; state.mapDrag = null; state.skipCanvasClickUntil = 0; state.lastTime = 0;
   // Eski altı dalgalık sürüm tamamlanmış görünse bile yeni 18 dalgalık Sarm
@@ -669,7 +669,8 @@ function grantResources(resources) {
   state.iron += resources.i || 0;
   state.sarmit += resources.s || 0;
 }
-function addEffect(effect) {
+function addEffect(effect, shot=null) {
+  if(shot){effect.towerImpact=true;impactShots.set(effect,shot);}
   // Görsel halkalar oynanış verisi değildir; yoğun çatışmada sınırlı tutulmaları
   // tarayıcının gereksiz çizim yüküyle donmasını engeller.
   const effectLimit = Math.max(45, Math.round(150 * (appSettings.effects / 100)));
@@ -924,7 +925,8 @@ function updateBuildAffordability() {
     const level = state.buildings[id];
     // Kurulu laboratuvar/pazar ekran açmaya, kurulu tamir istasyonu ise onarım
     // işlemine devam eder; burada yalnızca inşa ve seviye artırma seçimleri kilitlenir.
-    if ((id === "lab" || id === "market" || id === "repair") && level >= 1) return;
+    if(id==="repair" && (level>=1 || cityDestroyed())){button.disabled=cityDestroyed();return;}
+    if ((id === "lab" || id === "market") && level >= 1) return;
     button.disabled = level >= building.max || !canAfford(cityBuildingCost(id, level));
   });
 }
@@ -1338,13 +1340,14 @@ function cityBuildingCost(id, level) {
   return { c: Math.round(building.cost.c * factor), i: Math.round(building.cost.i * factor), s: Math.round(building.cost.s * factor) };
 }
 
+function cityDestroyed(){return state.gameOver || state.health<=0;}
 function updateCityButtons() {
   Object.entries(CITY_BUILDINGS).forEach(([id, building]) => {
     const level = state.buildings[id], button = ui.cityButtons.querySelector(`[data-building="${id}"]`);
     const cost = cityBuildingCost(id, level);
     if (id === "repair" && level >= 1) {
       const repair = PLANET.city.repair;
-      button.disabled = false;
+      button.disabled = cityDestroyed();
       button.innerHTML = `${structureButtonHeading(id, building.key, "Kubbeyi Onar")}<small>${repair.credits} kredi + ${repair.sarmit} ${LOCAL_RESOURCE.name} · +${repair.health} şehir canı</small>`;
       return;
     }
@@ -1366,6 +1369,7 @@ function updateCityButtons() {
 }
 
 function buildCityBuilding(id) {
+  if(id==="repair" && cityDestroyed())return setBanner("Şehir düştü. Onarım yapılamaz.");
   const building = CITY_BUILDINGS[id], level = state.buildings[id];
   if (id === "market" && level >= 1) { state.focusedTower = null; state.focusedCenter = null; state.pendingCenter = null; ui.centerModal.classList.add("hidden"); refreshTowerInfo(); return openMarket(); }
   if (id === "lab" && level >= 1) { state.focusedTower = null; state.focusedCenter = null; state.pendingCenter = null; ui.centerModal.classList.add("hidden"); refreshTowerInfo(); return openLab(); }
@@ -1446,6 +1450,7 @@ function startWave(skipLabReminder = false) {
   }
   hideLabReminder();
   const wave = getWave();
+  endTowerAttacks();
   state.active = true; state.resonance = state.maxResonance; state.spawns = [];
   const income = nextIncome(); grantResources({ c: income.credits, i: income.iron, s: income.sarmit });
   state.spawns = buildOrderedWaveSpawns(wave);
@@ -1463,7 +1468,7 @@ function completeWave() {
   const difficulty = difficultyDefinition();
   const credits = Math.round(wave.reward[0] * (PLANET.economy.waveCreditRewardMultiplier || 1) * difficulty.waveReward);
   const iron = Math.round(wave.reward[1] * difficulty.waveReward);
-  grantResources({ c: credits, i: iron }); state.active = false;
+  grantResources({ c: credits, i: iron }); state.active = false; endTowerAttacks();
   progressResearch();
   const autoUpgraded = processAutoTowerUpgradesAfterWave();
   const upgradeNotice = autoUpgraded.length ? ` ${autoUpgraded.length} otomatik kule yükseltmesi uygulandı.` : "";
@@ -1690,7 +1695,7 @@ function progressResearch() {
 
 function triggerGameOver() {
   if (state.gameOver) return;
-  state.active = false; state.manualPaused = true; state.gameOver = true;
+  state.active = false; state.manualPaused = true; state.gameOver = true; endTowerAttacks();
   state.depotSurvives = state.buildings.depot > 0;
   const retainedCapacity = PLANET.economy.storageCaps[1];
   state.savedResources = state.depotSurvives ? { credits: Math.min(retainedCapacity, state.credits), iron: Math.min(retainedCapacity, state.iron), sarmit: Math.min(retainedCapacity, state.sarmit) } : null;
@@ -1745,6 +1750,7 @@ function showReward(chest) {
 }
 
 function chooseReward(perk) {
+  if (perk.id === "city" && cityDestroyed()) return;
   if (perk.id === "city") state.health = Math.min(PLANET.city.maxHealth, state.health + 4);
   if (perk.id === "credit") grantResources({ c: 85 });
   state.perks[perk.id] = { ...perk, level: (state.perks[perk.id]?.level || 0) + 1 };
@@ -1756,7 +1762,7 @@ function canBuildTowerAt(cell) {
   return Boolean(cell) && !pathKeys.has(key(cell.q, cell.r)) && !gateKeys.has(key(cell.q, cell.r)) && !cityKeys.has(key(cell.q, cell.r)) && !cell.blocked && !state.towers.some(t => t.cell === key(cell.q, cell.r));
 }
 function canPlaceCityBuildingAt(cell) { return Boolean(cell) && cityKeys.has(key(cell.q, cell.r)) && !Object.values(state.buildingCells).includes(key(cell.q, cell.r)); }
-function addLavaVisual(point, duration, cellCount = 3, visualLevel = 1) {
+function addLavaVisual(point, duration, cellCount = 3, visualLevel = 1, shot=null) {
   // Düşmanın kendi rotasındaki ardışık hücreler; kavşakta başka yola taşmaz.
   const route = point.route || [];
   if (!route.length) return;
@@ -1767,7 +1773,7 @@ function addLavaVisual(point, duration, cellCount = 3, visualLevel = 1) {
   const count = Math.min(cellCount, route.length);
   const start = Math.max(0, Math.min(nearest - 1, route.length - count));
   const routeCells = route.slice(start, start + count).map(cell => ({ x: cell.x, y: cell.y }));
-  addEffect({ kind: "lava", x: point.x, y: point.y, life: duration, duration, routeCells, visualLevel });
+  addEffect({ kind: "lava", x: point.x, y: point.y, life: duration, duration, routeCells, visualLevel },shot);
 }
 function render() {
   if (!window.GamePresentation?.render()) renderCanvas2D();

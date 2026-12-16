@@ -189,18 +189,16 @@ function drawCity() {
 }
 function drawTowers() {
   state.towers.forEach(t => {
-    const type=TOWER_TYPES[t.type]; ctx.save(); ctx.translate(t.x,t.y);
+    const type=TOWER_TYPES[t.type], target=firingTarget(t), flash=target?t.fireFlash:0; ctx.save(); ctx.translate(t.x,t.y);
     const towerColor = t.buff > 0 ? "#fff0a4" : type.color, tier = Math.max(1, t.level || 1), scale = 1 + (tier - 1) * .14, radius = 27 * scale;
     if (window.StructureArt?.drawTower) {
-      const shell = ["artillery","cannon"].includes(t.type) && state.projectiles.find(p=>p.towerType===t.type && p.x===t.x && p.y===t.y);
-      const target = shell ? shell.target : t.focusTarget && state.enemies.includes(t.focusTarget) ? t.focusTarget : state.enemies.find(enemy => type.target === "air" ? enemy.air : type.target === "ground" ? !enemy.air : true);
       const targetX = target ? target.x - t.x : 1, targetY = target ? target.y - t.y : 0;
-      ctx.globalAlpha = .12 + Math.min(1, Math.max(0, (t.fireFlash || 0) / .27)) * .08; ctx.fillStyle = towerColor; ctx.beginPath(); ctx.ellipse(0, size * .20, size * .30, size * .14, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = .12 + Math.min(1, Math.max(0, (flash || 0) / .27)) * .08; ctx.fillStyle = towerColor; ctx.beginPath(); ctx.ellipse(0, size * .20, size * .30, size * .14, 0, 0, Math.PI * 2); ctx.fill();
       // The ground glow must not make the tower model transparent.
       ctx.globalAlpha = 1;
-      const towerTime = state.gameTime + Math.abs(t.x * .013 + t.y * .017) % 6.28;
+      const towerTime = !target && ["sniper","artillery","aegis","cannon"].includes(t.type) ? 0 : state.gameTime + Math.abs(t.x * .013 + t.y * .017) % 6.28;
       window.StructureArt.drawTower(ctx, t.type, tier, towerTime, 0, 0, size * .82, targetX, targetY,
-        { fireFlash: t.fireFlash, reducedMotion: appSettings.reducedMotion });
+        { fireFlash: flash, reducedMotion: appSettings.reducedMotion });
       ctx.globalAlpha = .96; ctx.fillStyle = "#0c1b25"; ctx.fillRect(-12, size * .51, 24, 10);
       ctx.fillStyle = "#f4fbff"; ctx.font = "800 8px system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(`S${tier}`, 0, size * .51 + 5);
       if (t.buff > 0) { ctx.globalAlpha = .95; ctx.strokeStyle = "#ffcb6f"; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(0, 0, size * .50, 0, Math.PI * 2); ctx.stroke(); }
@@ -209,7 +207,7 @@ function drawTowers() {
       ctx.restore();
       return;
     }
-    const recoil = Math.max(0, t.fireFlash || 0) / .18, spin = state.gameTime * (.55 + tier * .12);
+    const recoil = Math.max(0, flash || 0) / .18, spin = state.gameTime * (.55 + tier * .12);
     ctx.globalAlpha = .10 + tier * .035 + recoil * .12; ctx.fillStyle = towerColor; ctx.beginPath(); ctx.arc(0, 0, radius * (1.42 + recoil * .28), 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = .86; ctx.strokeStyle = towerColor; ctx.shadowColor = towerColor; ctx.shadowBlur = 9 + tier * 4 + recoil * 15; ctx.lineWidth = 1.5 + tier * .7;
     ctx.beginPath(); ctx.arc(0, 0, radius * 1.14, spin, spin + Math.PI * (1.15 + tier * .12)); ctx.stroke();
@@ -761,6 +759,7 @@ function drawEnemies() {
   });
 }
 function drawGuardUnits() {
+  if(!state.active || state.gameOver || state.health<=0)return;
   state.towers.filter(tower => tower.type === "outpost").forEach(tower => (tower.guards || []).filter(guard => guard.target && state.enemies.includes(guard.target) && guard.hp > 0).forEach(guard => {
     const heading = aurexHeading(guard.target), offset = enemyVisualRadius(guard.target) * .75;
     const x = guard.x + Math.cos(heading) * offset, y = guard.y + Math.sin(heading) * offset;
@@ -778,7 +777,7 @@ function drawGuardUnits() {
 // Görsel lav mevcut patlama/yanma hasarına ek hasar vermez.
 function drawLavaVisuals() {
   state.effects.forEach(effect => {
-    if (effect.kind !== "lava" || effect.life <= 0) return;
+    if (effect.kind !== "lava" || !visibleImpact(effect) || effect.life <= 0) return;
     const age = effect.duration - effect.life;
     const fade = Math.min(1, effect.life / .3, age / .08 + .25);
     ctx.save();
@@ -1024,16 +1023,17 @@ const tierTypes = new Set(["chain","resonator","artillery","ice","aegis","sniper
 const shotTimeScale = {chain:4/2.5, resonator:4*2};
 let playbackSource;
 function drawTierPlayback() {
-  if (playbackSource !== state.projectiles) {
+  if (!state.active || state.gameOver || playbackSource !== state.projectiles) {
     tierPlayback.clear();
     playbackSource = state.projectiles;
   }
   for (const p of state.projectiles) {
-    if (!tierTypes.has(p.towerType) || tierPlayback.has(p)) continue;
+    if (!liveShotTarget(p) || !tierTypes.has(p.towerType) || tierPlayback.has(p)) continue;
     const duration = p.duration || .16;
     tierPlayback.set(p, {start:state.gameTime - (duration - p.life), duration});
   }
   for (const [p, track] of tierPlayback) {
+    if(!liveShotTarget(p)){tierPlayback.delete(p);continue;}
     const age = (state.gameTime - track.start) / (shotTimeScale[p.towerType] ?? 4);
     if (p.resolved && !track.impact) track.impact = {...p.target};
     const target = p.towerType==="aegis" && p.target.hp>0 ? p.target : track.impact || p.target;
@@ -1053,7 +1053,7 @@ function drawTierPlayback() {
 }
 function drawProjectiles() {
   drawTierPlayback();
-  state.projectiles.filter(p => p.life > 0).forEach(p => {
+  state.projectiles.filter(p => p.life > 0 && liveShotTarget(p)).forEach(p => {
     if (p.kind === "gammaBeam") {
       const duration = p.duration || .16, age = duration - p.life, fade = Math.max(0, Math.min(1, age / .08, p.life / .1));
       const level = p.level || 1, beamScale = 1 + (level - 1) * .24;
@@ -1076,7 +1076,7 @@ function drawProjectiles() {
     ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.target.x, enemyVisualY(p.target)); ctx.stroke();
     ctx.restore();
   });
-  state.effects.forEach(e => { if (e.kind === "lava") return; const life = e.duration || .34, intensity = e.visualLevel || 1; ctx.save(); ctx.globalAlpha = Math.min(1, e.life / life); ctx.strokeStyle = e.color; ctx.shadowColor = e.color; ctx.shadowBlur = 5 * intensity; ctx.lineWidth = 3 * (1 + (intensity - 1) * .3); ctx.beginPath(); ctx.arc(e.x, e.y, e.radius * (1 - e.life / life * .25), 0, Math.PI * 2); ctx.stroke(); ctx.restore(); });
+  state.effects.forEach(e => { if (e.kind === "lava" || !visibleImpact(e)) return; const life = e.duration || .34, intensity = e.visualLevel || 1; ctx.save(); ctx.globalAlpha = Math.min(1, e.life / life); ctx.strokeStyle = e.color; ctx.shadowColor = e.color; ctx.shadowBlur = 5 * intensity; ctx.lineWidth = 3 * (1 + (intensity - 1) * .3); ctx.beginPath(); ctx.arc(e.x, e.y, e.radius * (1 - e.life / life * .25), 0, Math.PI * 2); ctx.stroke(); ctx.restore(); });
 }
 function drawLootChests() {
   state.lootChests.forEach(chest => {

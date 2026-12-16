@@ -356,6 +356,38 @@ function dropLootChest(enemy) {
   for (let index = 0; index < count; index++) state.lootChests.push({ name: enemy.name, boss: Boolean(enemy.boss), x: enemy.x + (index ? 18 : -10), y: enemy.y + (index ? -10 : 5), color: enemy.boss ? "#a87cff" : "#ffbd69", accent: enemy.boss ? "#fff3a6" : "#fff0a3", scale: enemy.boss ? 1.7 : 1 });
 }
 
+// Runtime references stay out of snapshots. Only a live shot can drive attack art.
+const shotOwners=new WeakMap(), lastTowerShot=new WeakMap(), impactShots=new WeakMap();
+function registerTowerShot(tower,shot){
+  shotOwners.set(shot,tower);
+  lastTowerShot.set(tower,shot);
+}
+function liveShotTarget(shot){
+  if(!state.active || state.gameOver || state.health<=0 || !shot)return null;
+  const tower=shotOwners.get(shot);
+  if(!tower || !state.towers.includes(tower))return null;
+  const alive=e=>e && !e.dead && e.hp>0 && state.enemies.includes(e);
+  const target=alive(shot.target)?shot.target:shot.targets?.find(alive);
+  if(!target || distance(tower,target)>towerStats(tower).range)return null;
+  return target;
+}
+function firingTarget(tower){
+  const shot=lastTowerShot.get(tower);
+  return shot && (shot.life>0 || tower.fireFlash>0) ? liveShotTarget(shot) : null;
+}
+function visibleImpact(effect){
+  return !(effect.towerImpact || effect.kind==="lava") || Boolean(liveShotTarget(impactShots.get(effect)));
+}
+function endTowerAttacks(){
+  state.projectiles=[];
+  state.effects=state.effects.filter(e=>!e.towerImpact && e.kind!=="lava");
+  for(const tower of state.towers){
+    tower.fireFlash=0;
+    for(const guard of tower.guards||[])guard.strike=0;
+    lastTowerShot.delete(tower);
+  }
+}
+
 function fireTowers(dt) {
   const support = frontlineBonuses();
   state.towers.forEach(t => {
@@ -389,6 +421,7 @@ function fireTowers(dt) {
         damageEnemy(beamTarget, projectile.damage * multiplier, 0, { ...projectile, shieldDamage: projectile.shieldDamage * multiplier });
       });
     }
+    registerTowerShot(t,projectile);
     state.projectiles.push(projectile);
     t.fireFlash = .18 + t.level * .03; t.cooldown = cooldown;
   });
@@ -539,8 +572,8 @@ function update(dt, now) {
           if (p.expose) target.exposed = Math.max(target.exposed, p.expose);
           if (p.splash) state.enemies.slice().filter(e => e !== target && distance(e, target) < p.splash).forEach(e => damageEnemy(e, p.damage * .55, p.burn, p));
           if (p.chain) state.enemies.filter(e => e !== target).sort((a, b) => distance(a, target) - distance(b, target)).slice(0, p.chain).filter(e => distance(e, target) < 100).forEach(e => damageEnemy(e, p.damage * .62, p.burn, p));
-          addEffect({ x: target.x, y: target.y, radius: (p.splash || 18) * (1 + ((p.level || 1) - 1) * .18), life: .22 + (p.level || 1) * .025, duration: .22 + (p.level || 1) * .025, visualLevel: p.level || 1, color: p.color });
-          if (p.lavaDuration) addLavaVisual(target, p.lavaDuration, p.lavaCells, p.level || 1);
+          addEffect({ x: target.x, y: target.y, radius: (p.splash || 18) * (1 + ((p.level || 1) - 1) * .18), life: .22 + (p.level || 1) * .025, duration: .22 + (p.level || 1) * .025, visualLevel: p.level || 1, color: p.color },p);
+          if (p.lavaDuration) addLavaVisual(target, p.lavaDuration, p.lavaCells, p.level || 1,p);
         }
         p.resolved = true;
       }
