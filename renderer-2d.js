@@ -828,6 +828,62 @@ function drawOutpostPoisonZones() {
   });
 }
 // Cosmetic only. Keep the simulation's impact clock.
+function drawAegisFlight(p, target, track, progress) {
+  const n=p.level||1, quiet=appSettings.reducedMotion;
+  const t=quiet ? .72 : progress, scale=.78+n*.21;
+  const dx=target.x-p.x, dy=enemyVisualY(target)-p.y;
+  const d=Math.hypot(dx,dy), a=Math.atan2(dy,dx);
+  if(!track.startPoint){
+    const reach=Math.min(size*.37,d*.36), side=size*.14;
+    track.startPoint={x:reach*Math.cos(a)-side*Math.sin(a),y:reach*Math.sin(a)+side*Math.cos(a)};
+    track.smoke=[];
+  }
+  const start=track.startPoint, lift=quiet?0:Math.min(d*.23,18+n*6);
+  const u=t*(.65+.35*t);
+  const x=start.x+(dx-start.x)*u, y=start.y+(dy-start.y)*u-4*lift*u*(1-u);
+  const angle=Math.atan2(dy-start.y-4*lift*(1-2*u),dx-start.x);
+  ctx.save();
+  ctx.translate(p.x,p.y);
+  if(!quiet){
+    const trail=track.smoke;
+    if(!trail.length || t-trail[trail.length-1].t>=.022){
+      trail.push({x:x-6*scale*Math.cos(angle),y:y-6*scale*Math.sin(angle),t});
+    }
+    for(let i=0;i<trail.length;i++){
+      const puff=trail[i], age=(t-puff.t)/(.32+n*.13);
+      if(age>=1)continue;
+      ctx.globalAlpha=.48*(1-age);
+      ctx.fillStyle=i%3?"#e1e6e6":"#8494a4";
+      ctx.beginPath();
+      ctx.arc(puff.x+Math.sin(i*4)*age*5,puff.y-age*9,(2+age*6)*scale,0,Math.PI*2);
+      ctx.fill();
+    }
+  }
+  ctx.globalAlpha=1;
+  ctx.translate(x,y);ctx.rotate(angle);ctx.scale(scale,scale);
+  const shape=(color,points)=>{
+    ctx.fillStyle=color;ctx.beginPath();
+    for(let i=0;i<points.length;i+=2)ctx.lineTo(points[i],points[i+1]);
+    ctx.closePath();ctx.fill();
+  };
+  const plume=10+4*n+(quiet?0:Math.sin(t*47)*2);
+  ctx.shadowColor="#ff7121";ctx.shadowBlur=4+n;
+  shape("#ff571c",[-5,-2.2,-10,-2.8,-6-plume,0,-10,2.8,-5,2.2]);
+  shape("#ffda51",[-6,-1.9,-6-plume*.74,0,-6,1.9]);
+  shape("#fffcea",[-6,-1.2,-6-plume*.42,0,-6,1.2]);
+  ctx.shadowBlur=0;
+  shape("#243749",[-7,-2.4,3,-2.4,9,0,3,2.4,-7,2.4]);
+  shape("#d3e5ed",[-6,-1.8,3,-1.8,8,0,3,1.8,-6,1.8]);
+  shape("#ffffff",[-6,-1.6,3,-1.6,6,-.4,-6,-.4]);
+  shape("#ed5437",[3,-2,9,0,3,2]);
+  for(const side of [-1,1]){
+    shape("#467792",[-7,side,-8,side*(3.5+n*.5),-2,side]);
+    if(n>1)shape("#7cbbd5",[-2,side,-3,side*3.5,1,side]);
+  }
+  if(n===3){ctx.fillStyle="#ffaf35";ctx.fillRect(1,-2,1.5,4);}
+  ctx.restore();
+}
+
 function drawTierShot(p) {
   const n=p.level||1, quiet=appSettings.reducedMotion;
   const t=quiet?.65:Math.min(1,1-p.life/p.duration);
@@ -922,7 +978,7 @@ function drawFlameBreathProjectile(projectile) {
 }
 // Keep visual playback independent of projectile resolution and damage.
 const tierPlayback = new Map();
-const tierTypes = new Set(["chain","resonator","artillery","ice"]);
+const tierTypes = new Set(["chain","resonator","artillery","ice","aegis"]);
 const shotTimeScale = 4;
 let playbackSource;
 function drawTierPlayback() {
@@ -938,7 +994,11 @@ function drawTierPlayback() {
   for (const [p, track] of tierPlayback) {
     const age = (state.gameTime - track.start) / shotTimeScale;
     if (p.resolved && !track.impact) track.impact = {...p.target};
-    const target = track.impact || p.target;
+    const target = p.towerType==="aegis" && p.target.hp>0 ? p.target : track.impact || p.target;
+    if (p.towerType==="aegis" && age>=0 && age<track.duration) {
+      drawAegisFlight(p, target, track, age/track.duration);
+      continue;
+    }
     if (age >= 0 && age < track.duration) {
       drawTierShot({...p, target, duration:track.duration, life:track.duration-age});
       continue;
