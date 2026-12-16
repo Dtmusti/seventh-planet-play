@@ -192,7 +192,7 @@ function drawTowers() {
     const type=TOWER_TYPES[t.type]; ctx.save(); ctx.translate(t.x,t.y);
     const towerColor = t.buff > 0 ? "#fff0a4" : type.color, tier = Math.max(1, t.level || 1), scale = 1 + (tier - 1) * .14, radius = 27 * scale;
     if (window.StructureArt?.drawTower) {
-      const shell = t.type === "artillery" && state.projectiles.find(p=>p.towerType===t.type && p.x===t.x && p.y===t.y);
+      const shell = ["artillery","cannon"].includes(t.type) && state.projectiles.find(p=>p.towerType===t.type && p.x===t.x && p.y===t.y);
       const target = shell ? shell.target : t.focusTarget && state.enemies.includes(t.focusTarget) ? t.focusTarget : state.enemies.find(enemy => type.target === "air" ? enemy.air : type.target === "ground" ? !enemy.air : true);
       const targetX = target ? target.x - t.x : 1, targetY = target ? target.y - t.y : 0;
       ctx.globalAlpha = .12 + Math.min(1, Math.max(0, (t.fireFlash || 0) / .27)) * .08; ctx.fillStyle = towerColor; ctx.beginPath(); ctx.ellipse(0, size * .20, size * .30, size * .14, 0, 0, Math.PI * 2); ctx.fill();
@@ -884,6 +884,46 @@ function drawAegisFlight(p, target, track, progress) {
   ctx.restore();
 }
 
+function drawGarrisonBurst(p,t,n,dx,dy,unit){
+  const count=4*n, quiet=appSettings.reducedMotion;
+  ctx.lineCap="round";
+  for(let i=0;i<count;i++){
+    const u=quiet?.62:(t-i*.6/(count-1))/.4;
+    if(u<0||u>1||(quiet&&i>0))continue;
+    const soldier=(i* (2*n-1))%(2*n);
+    const x=unit*(-.36+.72* soldier/(2*n-1)), y=-unit*.22;
+    const along=v=>[x+(dx-x)*v,y+(dy-y)*v];
+    const tail=Math.max(0,u-Math.min(.32,(10+n*3)/(Math.hypot(dx-x,dy-y)||1)));
+    ctx.shadowColor="#ff8625";ctx.shadowBlur=5;
+    ctx.strokeStyle="#ff982b";ctx.lineWidth=2+n*.45;
+    ctx.beginPath();ctx.moveTo(...along(tail));ctx.lineTo(...along(u));ctx.stroke();
+    ctx.strokeStyle="#fffbc8";ctx.lineWidth=1.2;
+    ctx.beginPath();ctx.moveTo(...along((tail+u)*.5));ctx.lineTo(...along(u));ctx.stroke();
+    if(u<.3){
+      ctx.fillStyle="#fff2a2";ctx.beginPath();ctx.arc(x,y,(4+n)*(1-u/.3),0,Math.PI*2);ctx.fill();
+    }
+  }
+}
+function drawHeavyShell(t,n,dx,dy,unit){
+  const colors=[["#fca14c","#ffe28c"],["#3caaff","#8affff"],["#c371ff","#ffb5fa"]];
+  const [shell,wake]=colors[n-1];
+  const d=Math.hypot(dx,dy+.2*unit);
+  ctx.translate(0,-.2*unit);ctx.rotate(Math.atan2(dy+.2*unit,dx));
+  const start=Math.min(d*.6,unit*(1.01+n*.1));
+  ctx.translate(start+(d-start)*t,0);
+  const k=.85+.24*n;
+  ctx.scale(k,k);ctx.shadowColor=shell;ctx.shadowBlur=6;
+  for(let i=0;i<n+2;i++){
+    const u=(i+(t*5)%1)/(n+2),r=8+u*(14+n*6);
+    ctx.globalAlpha=(1-u)*.86;ctx.strokeStyle=wake;ctx.lineWidth=2.5-u;
+    ctx.beginPath();ctx.ellipse(-7-u*52,0,r*.34,r,0,-1.96,1.96);ctx.stroke();
+  }
+  ctx.globalAlpha=1;ctx.fillStyle=shell;ctx.strokeStyle=wake;ctx.lineWidth=1.5;
+  ctx.beginPath();ctx.moveTo(-12,-5);ctx.lineTo(3,-5);ctx.quadraticCurveTo(9,-5,15,0);
+  ctx.quadraticCurveTo(9,5,3,5);ctx.lineTo(-12,5);ctx.closePath();ctx.fill();ctx.stroke();
+  ctx.fillStyle="#344053";ctx.fillRect(-10,-5,3,10);
+  ctx.fillStyle="#fffdeb";ctx.fillRect(-6,-3,11,1.7);
+}
 function drawTierShot(p) {
   const n=p.level||1, quiet=appSettings.reducedMotion;
   const t=quiet?.65:Math.min(1,1-p.life/p.duration);
@@ -892,7 +932,9 @@ function drawTierShot(p) {
   ctx.save();
   ctx.translate(p.x,p.y);
   ctx.lineCap="round";
-  if(p.towerType==="ice"){
+  if(p.towerType==="sniper")drawGarrisonBurst(p,t,n,dx,dy,unit);
+  else if(p.towerType==="cannon")drawHeavyShell(t,n,dx,dy,unit);
+  else if(p.towerType==="ice"){
     const source=state.towers.find(tower=>tower.type==="ice" && tower.x===p.x && tower.y===p.y);
     const R=source?towerStats(source).range:TOWER_TYPES.ice.range, spin=quiet?0:t*1.4;
     const fog=ctx.createRadialGradient(0,0,0,0,0,R);
@@ -978,7 +1020,7 @@ function drawFlameBreathProjectile(projectile) {
 }
 // Keep visual playback independent of projectile resolution and damage.
 const tierPlayback = new Map();
-const tierTypes = new Set(["chain","resonator","artillery","ice","aegis"]);
+const tierTypes = new Set(["chain","resonator","artillery","ice","aegis","sniper","cannon"]);
 const shotTimeScale = {chain:4/2.5, resonator:4*2};
 let playbackSource;
 function drawTierPlayback() {
@@ -1032,7 +1074,6 @@ function drawProjectiles() {
     ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.target.x, enemyVisualY(p.target)); ctx.stroke();
     ctx.globalAlpha = alpha; ctx.strokeStyle = p.color; ctx.shadowBlur = 0; ctx.lineWidth = 2.2 * visualScale;
     ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.target.x, enemyVisualY(p.target)); ctx.stroke();
-    if (p.towerType === "cannon") { const dx = p.target.x - p.x, dy = enemyVisualY(p.target) - p.y, length = Math.hypot(dx, dy) || 1, ux = dx / length, uy = dy / length; ctx.globalAlpha = alpha; ctx.fillStyle = "#fff3bf"; ctx.beginPath(); ctx.arc(p.target.x - ux * 10, enemyVisualY(p.target) - uy * 10, 4 + level * 2, 0, Math.PI * 2); ctx.fill(); }
     ctx.restore();
   });
   state.effects.forEach(e => { if (e.kind === "lava") return; const life = e.duration || .34, intensity = e.visualLevel || 1; ctx.save(); ctx.globalAlpha = Math.min(1, e.life / life); ctx.strokeStyle = e.color; ctx.shadowColor = e.color; ctx.shadowBlur = 5 * intensity; ctx.lineWidth = 3 * (1 + (intensity - 1) * .3); ctx.beginPath(); ctx.arc(e.x, e.y, e.radius * (1 - e.life / life * .25), 0, Math.PI * 2); ctx.stroke(); ctx.restore(); });

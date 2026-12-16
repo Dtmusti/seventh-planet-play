@@ -823,7 +823,7 @@ function recycleTower(tower) {
 function targetSelectMarkup(slot, selected) { return `<label>Öncelik ${slot + 1}<select data-priority="${slot}">${TARGETING_OPTIONS.map(([value, label]) => `<option value="${value}" ${value === selected ? "selected" : ""}>${label}</option>`).join("")}</select></label>`; }
 function refreshTowerInfo(tower = state.hoverTower || state.focusedTower) {
   ui.displayedTower = tower || null;
-  if (!tower) { ui.towerInfo.innerHTML = "<strong>Kule bilgisi</strong><span>Bir kuleye gel veya tıkla.</span><button id=\"tower-upgrade\" class=\"upgrade-action\" disabled>Seviye Yükselt</button>"; ui.towerUpgrade = document.getElementById("tower-upgrade"); return; }
+  if (!tower) { ui.towerInfo.innerHTML = "<strong>Kule bilgisi</strong><span>U ile yükselt · Shift+U ile en üst seviyeye çıkar. Bir kuleye gel veya tıkla.</span><button id=\"tower-upgrade\" class=\"upgrade-action\" disabled>Seviye Yükselt</button>"; ui.towerUpgrade = document.getElementById("tower-upgrade"); return; }
   const type = TOWER_TYPES[tower.type], stats = towerStats(tower), cost = towerUpgradeCost(tower), terrainBonus = terrainBonusForTower(tower);
   tower.priorities ||= ["random", "random", "random"];
   tower.focusFire = Boolean(tower.focusFire);
@@ -1452,6 +1452,7 @@ function startWave(skipLabReminder = false) {
   scheduleSpecialEnemies();
   scheduleRiftCallers();
   const routeCoverage = assignRoutesToWaveSpawns(state.spawns);
+  staggerShields(state.spawns);
   state.spawns.sort((a,b) => a.at - b.at); state.waveStartedAt = state.gameTime;
   const routeNotice = routeCoverage.added ? ` ${routeCoverage.added} ek birlik, yeni saldırı hatlarını kapsamak için eklendi.` : "";
   setBanner(`${wave.title} başladı. ${routeCoverage.routes} saldırı hattı etkin; her hat bu dalgada kullanılıyor. Komuta Rezonansını dikkatli kullan.${routeNotice}`); updateUI(); saveGame();
@@ -2129,11 +2130,68 @@ ui.cloudSignUp.onclick = () => submitCloudAuth("signUp");
 ui.cloudSignOut.onclick = async () => { await CloudSave.signOut(); updateCloudAccountUi("Hesaptan çıkıldı. Yerel kayıt bu cihazda kalır."); };
 window.addEventListener("seventh-planet-cloud-auth", () => { updateCloudAccountUi(); updateMainMenuUi(); });
 
+// A physical U press can charge each structure only once, except explicit Shift+U.
+const sweep={pointer:null,held:false,seen:new Set()};
+const upgradeBadge=document.createElement("div");
+upgradeBadge.style.cssText="position:fixed;pointer-events:none;z-index:9999;background:#091925ed;border:1px solid currentColor;border-radius:7px;padding:6px 10px;font:bold 13px system-ui";
+upgradeBadge.hidden=true;
+document.body.appendChild(upgradeBadge);
+function stopSweep(){
+  sweep.held=false;sweep.seen.clear();upgradeBadge.hidden=true;
+}
+function sweepAllowed(){
+  return !state.gameOver&&!state.completed&&!state.armedAbility&&!state.selectedBuilding&&!state.selectedTower&&
+    !state.pendingTower&&!state.routeChoicePending&&!document.querySelector('.choice-modal:not(.hidden)')&&ui.depotPanel.classList.contains("hidden");
+}
+function sweepUpgrade(maximum=false){
+  if(!sweepAllowed()){stopSweep();return;}
+  const event=sweep.pointer;
+  if(!event)return;
+  const point=screenToWorld(event), tower=towerAt(point), city=!tower&&buildingAt(point);
+  const id=city?.id, token=tower||id;
+  const level=()=>tower?tower.level:state.buildings[id];
+  const cost=()=>tower?towerUpgradeCost(tower):id && !["lab","repair","market"].includes(id) &&
+    level()>0 && level()<CITY_BUILDINGS[id].max ? cityBuildingCost(id,level()) : null;
+  let label="Yapının üzerine gel",ok=true;
+  if(token){
+    let price=cost();
+    label=price?resourceCostText(price):"Yükseltme yok";
+    ok=Boolean(price&&canAfford(price));
+    if(sweep.seen.has(token)) {label="Bu geçişte işlendi";ok=false;}
+    else if(ok){
+      sweep.seen.add(token);
+      const total={c:0,i:0,s:0};
+      do {
+        const old=level();
+        if(tower)upgradeTower(tower);else finishCityBuilding(id);
+        if(level()<=old)break;
+        for(const k of Object.keys(total))total[k]+=price[k]||0;
+        price=cost();
+      }while(maximum&&price&&canAfford(price));
+      label="Sv. "+level()+" · "+resourceCostText(total);
+    }else if(price)label="Yetersiz · "+label;
+  }
+  upgradeBadge.textContent="↑ "+label;
+  Object.assign(upgradeBadge.style,{color:ok?"#77ffad":"#ff837b",left:Math.max(0,Math.min(innerWidth-265,event.clientX+18))+"px",top:Math.max(0,event.clientY-42)+"px"});
+  upgradeBadge.hidden=false;
+}
+canvas.addEventListener("mousemove",event=>{
+  sweep.pointer=event;
+  if(sweep.held&&!event.buttons)sweepUpgrade();
+});
+canvas.addEventListener("mouseleave",()=>{sweep.pointer=null;stopSweep();});
+document.addEventListener("keyup",event=>{if(event.key.toLowerCase()==="u")stopSweep();});
+window.addEventListener("blur",()=>{sweep.pointer=null;stopSweep();});
 document.addEventListener("keydown", event => {
   const target = event.target;
   if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
   const keyName = event.key.toLowerCase();
+  if(keyName==="u"&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
+    if(event.repeat||!sweepAllowed()||target?.isContentEditable)return;
+    event.preventDefault();sweep.held=!event.shiftKey;sweepUpgrade(event.shiftKey);return;
+  }
   if (event.key === "Escape") {
+    if(sweep.held||!upgradeBadge.hidden){stopSweep();return;}
     event.preventDefault();
     if (!ui.pauseMenuModal.classList.contains("hidden")) { closePauseMenu(); return; }
     if (!ui.difficultyModal.classList.contains("hidden")) { closeDifficultySelection(); return; }

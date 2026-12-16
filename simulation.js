@@ -18,7 +18,7 @@ function towerStats(tower) {
   const terrain = TERRAIN_BONUSES[terrainBonusForTower(tower)] || TERRAIN_BONUSES[0];
   const rangeBonus = (1 + .12 * (state.perks.range?.level || 0) + perkModifier("range", tower.type) + bannerModifier("towerRange")) * (tower.type === "aegis" ? 1 + .1 * perkLevel : 1) * (tower.buff > 0 ? 1.18 : 1);
   const range = Math.round(type.range * (1 + levelBonus * .12) * (1 + support.range) * rangeBonus * (1 + terrain.range));
-  const rate = tower.type === "cannon" ? Math.max(.12, type.rate - levelBonus * (type.levelRateReduction || 0)) : type.rate;
+  const rate = type.levelRateReduction ? Math.max(.12, type.rate - levelBonus * (type.levelRateReduction || 0)) : type.rate;
   return { damage: Math.round(type.damage * GLOBAL_TOWER_DAMAGE_MULTIPLIER * (1 + levelBonus * .45) * (1 + support.damage + perkModifier("damage", tower.type) + bannerModifier("towerDamage")) * (1 + terrain.damage)), range: tower.type === "outpost" ? Math.min(range, Math.round(guardRangeCap())) : range, rate };
 }
 function gammaAuraRateBonus(tower) {
@@ -117,6 +117,73 @@ function getPointAlongPath(progress) {
   return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
 }
 
+// Use actual route lengths so corners, shared lanes and speed changes do not cause overtaking.
+const roadLengths = new WeakMap();
+function distanceToCity(e) {
+  const route=e.route;
+  let lengths=roadLengths.get(route);
+  if(!lengths){
+    lengths=Array(route.length).fill(0);
+    for(let i=route.length-2;i>=0;i--) lengths[i]=lengths[i+1]+distance(route[i],route[i+1]);
+    roadLengths.set(route,lengths);
+  }
+  const i=Math.min(route.length-1,Math.floor(e.progress));
+  return lengths[i]-(e.progress-i)*(lengths[i]-(lengths[i+1]??0));
+}
+function convoyGap(front,back) {
+  // Edge-to-edge free space equals the leading creature's body length.
+  const body=3*(front.radius||12)+(back.radius||12);
+  return front.shieldCarrier && back.shieldCarrier ?
+    Math.max(body,2*Math.max(front.shieldRadius||0,back.shieldRadius||0)) : body;
+}
+function staggerShields(spawns) {
+  const carriers=spawns.filter(s=>ENEMIES[s.type]?.shieldCarrier);
+  const end=spawns.reduce((t,s)=>Math.max(t,s.at),0);
+  for(const s of spawns)s.shieldGate=end*.2;
+  carriers.forEach((s,i)=>{
+    s.at=end*(.2+.8*(i+.08+.84*Math.random())/carriers.length);
+  });
+}
+function advanceConvoy(e,step,leaders) {
+  let next=Math.min(e.route.length-1,e.progress+step);
+  const here=distanceToCity(e);
+  for(const front of leaders){
+    if(front.dead || front.hp<=0)continue;
+    const gap=convoyGap(front,e);
+    const sameLane=front.routeId===e.routeId;
+    const apart=distance(e,front);
+    if(!sameLane && apart>gap+step*100)continue;
+    if(sameLane && here-distanceToCity(front)<gap-1e-6)return;
+    if(apart>gap+step*100)continue;
+    const point=getPointAlongPath(next,e.route);
+    if(distance(point,front)>=gap)continue;
+    if(apart<gap) return;
+    let low=e.progress,high=next;
+    for(let i=0;i<12;i++){
+      const mid=(low+high)/2;
+      if(distance(getPointAlongPath(mid,e.route),front)<gap)high=mid;
+      else low=mid;
+    }
+    next=low;
+  }
+  e.progress=next;
+}
+function releaseConvoy(now) {
+  // A blocked entry affects only its lane. Never discard a waiting unit.
+  const busy=new Set(), waiting=[];
+  let carrierWaiting=false;
+  for(const s of state.spawns){
+    const carrier=ENEMIES[s.type].shieldCarrier;
+    if(s.at>now || busy.has(s.routeId) || (carrierWaiting && carrier)){waiting.push(s);continue;}
+    const result=spawnEnemy(s.type,s.routeId);
+    if(result==="waiting"){
+      waiting.push(s);
+      if(carrier)carrierWaiting=true;
+      busy.add(s.routeId);
+    }
+  }
+  state.spawns=waiting;
+}
 function spawnEnemy(type, requestedRouteId = null, spawnContext = null) {
   const data = ENEMIES[type];
   const routes = activeEnemyPaths().filter(isUsableEnemyRoute);
@@ -126,6 +193,9 @@ function spawnEnemy(type, requestedRouteId = null, spawnContext = null) {
     setBanner("Geçerli bir saldırı hattı bulunamadı; düşman doğumu güvenle atlandı.");
     return false;
   }
+  const entry=getPointAlongPath(spawnContext?.progress||0,route);
+  if(state.enemies.some(front=>!front.dead && front.hp>0 && distance(entry,front)<convoyGap(front,data)))
+    return spawnContext?.summoned ? false : "waiting";
   const portalEmpowered = typeof spawnContext?.portalEmpowered === "boolean" ? spawnContext.portalEmpowered : Boolean(route?.[0] && gateKeys.has(key(route[0].q, route[0].r)));
   const portalMultiplier = portalEmpowered ? 2 : 1;
   const waveNumber = state.wave + 1;
@@ -410,18 +480,16 @@ function update(dt, now) {
     state.spawns = state.spawns.filter(spawn => spawn && ENEMIES[spawn.type] && (Number.isFinite(spawn.at) || spawn.at === null));
     state.spawns.forEach(spawn => { if (!Number.isFinite(spawn.at)) spawn.at = 0; });
     if (state.spawns.length !== queuedSpawnCount) setBanner("Geçersiz düşman doğum kaydı temizlendi; dalga güvenle sürdürüldü.");
-    while (state.spawns.length && now - state.waveStartedAt >= state.spawns[0].at) {
-      const spawn = state.spawns.shift();
-      spawnEnemy(spawn.type, spawn.routeId);
-    }
     const enemyCount = state.enemies.length;
     state.enemies = state.enemies.filter(repairEnemyRuntimeState);
     if (state.enemies.length !== enemyCount) setBanner("Geçersiz düşman durumu temizlendi; dalga akışı kurtarıldı.");
+    releaseConvoy(now-state.waveStartedAt);
     state.shieldCarriers = state.enemies.filter(enemy => enemy.shieldCarrier && enemy.shieldHp > 0 && !enemy.dead);
     state.activeOutposts = RESOURCE_CENTERS.filter(center => center.type === "outpost" && centerLevel(center) > 0);
     updateGuardUnits(dt);
     const threatProfile = enemyThreatProfile();
-    state.enemies.slice().forEach(e => {
+    const leaders=[];
+    state.enemies.slice().sort((a,b)=>distanceToCity(a)-distanceToCity(b)).forEach(e => {
       if (e.hp <= 0) { killEnemy(e); return; }
       applyEnemyThreatScaling(e, threatProfile);
       if (outpostAffectsEnemy(e)) { e.poison = 5; e.bleed = 5; e.outpostToxin = 5; }
@@ -437,12 +505,13 @@ function update(dt, now) {
         if (e.summonCooldown <= 0 && e.summonedCount < e.summonLimit) {
           const summonProfile = riftSummonProfile();
           const summonedType = Math.random() < summonProfile.rareChance ? summonProfile.rare : summonProfile.regular;
-          if (spawnEnemy(summonedType, e.routeId, { route: e.route, routeId: e.routeId, progress: Math.max(0, e.progress - .04), x: e.x, y: e.y, portalEmpowered: e.portalEmpowered, summoned: true })) e.summonedCount++;
+          if (summonedType && (!ENEMIES[summonedType].shieldCarrier || now-state.waveStartedAt >= (state.spawns[0]?.shieldGate||0)) && spawnEnemy(summonedType, e.routeId, { route: e.route, routeId: e.routeId, progress: Math.max(0, e.progress - convoyGap(e,ENEMIES[summonedType])/65), portalEmpowered: e.portalEmpowered, summoned: true })) e.summonedCount++;
           e.summonCooldown = e.summonInterval;
         }
       }
-      if (!e.blockedByGuard && e.freeze <= 0) e.progress += (e.speed * dt * (e.slow > 0 ? (e.slowFactor || .42) : 1) * (e.rally > 0 ? 5 : 1)) / 80;
+      if (!e.blockedByGuard && e.freeze <= 0) advanceConvoy(e,(e.speed * dt * (e.slow > 0 ? (e.slowFactor || .42) : 1) * (e.rally > 0 ? 5 : 1)) / 80,leaders);
       const p = getPointAlongPath(e.progress, e.route); e.x = p.x; e.y = p.y;
+      if(e.progress<e.route.length-1) leaders.push(e);
       if (e.progress >= e.route.length - 1) {
         const index = state.enemies.indexOf(e); if (index >= 0) state.enemies.splice(index, 1);
         if (e.boss) state.health = state.health <= 1 ? 0 : 1;

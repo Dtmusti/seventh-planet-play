@@ -180,7 +180,7 @@ const GAME_DATA = {
         },
       },
       towers: {
-        sniper: { key: "1", name: "Siper-15 Garnizonu", cost: { c: 70, i: 0 }, range: 297.5, damage: 25, rate: 0.95, color: "#d6e8ff", target: "all", icon: "⌖" },
+        sniper: { key: "1", name: "Siper-15 Garnizonu", cost: { c: 70, i: 0 }, range: 297.5, damage: 25, rate: 0.95, levelRateReduction: .15, color: "#d6e8ff", target: "all", icon: "⌖" },
         artillery: { key: "2", name: "Kızıl Şafak Topçusu", cost: { c: 105, i: 0 }, range: 308, damage: 19, splash: 56, lavaVisualDuration: 4, lavaVisualCells: 3, rate: 2.325, color: "#ff9c46", target: "ground", icon: "✹" },
         aegis: { key: "3", name: "Aegis Hava Üssü", cost: { c: 92, i: 0 }, range: 190, damage: 20, rate: 0.72, color: "#69dcff", target: "air", airDamageMultiplier: 5, icon: "▲" },
         outpost: { key: "4", name: "Mızrak Muhafız Karakolu", cost: { c: 88, i: 13 }, range: 132, damage: 15, rate: .55, color: "#a9d88b", target: "ground", slow: 1.3, icon: "⚔" },
