@@ -101,7 +101,12 @@ function tower(x,y,s,t,flash=0,reducedMotion=false){const z=level,c=TOWER_TINT[k
    box(-s*.36,-s*.02,s*.72,s*.26,s*.18,'#5e5847');
    for(const d of [-1,1]){ctx.beginPath();ctx.arc(d*s*.36,s*.16,s*.18,0,Math.PI*2);ctx.fillStyle='#2d3d3d';ctx.fill();ctx.strokeStyle='#a49673';ctx.lineWidth=4;ctx.stroke();ctx.beginPath();ctx.arc(d*s*.36,s*.16,s*.06,0,Math.PI*2);ctx.fillStyle='#cbbd94';ctx.fill();line(d*s*.36,s*.03,d*s*.36,s*.29,'#857e63',2)}
    poly([[-s*.30,s*.10],[-s*.48,s*.30],[-s*.43,s*.34],[-s*.08,s*.17]],'#756b4e','#c0b28a');poly([[s*.30,s*.10],[s*.48,s*.30],[s*.43,s*.34],[s*.08,s*.17]],'#756b4e','#c0b28a');
-   const target=getTarget(t),barrels=z,aim=Math.atan2(target.y-y,target.x-x)+Math.PI/2;for(let i=0;i<barrels;i++){const bx=(i-(barrels-1)/2)*s*.19,angle=aim+(i-(barrels-1)/2)*.025;ctx.save();ctx.translate(bx,-s*.18);ctx.rotate(angle);pill(-s*.055,-s*.69,s*.11,s*.72,3,'#716e59','#cebf99');pill(-s*.075,-s*.70,s*.15,s*.12,3,'#3d4c4c','#e5d5ab');pill(-s*.09,-s*.25,s*.18,s*.16,3,'#91815a','#d2c291');ctx.restore()}
+   const target=getTarget(t),barrels=z,aim=Math.atan2(target.y-y,target.x-x);
+   for(let i=0;i<barrels;i++){
+     const bx=(i-(barrels-1)/2)*s*.19;
+     ctx.save();ctx.translate(bx,-s*.18);
+     // Project the elevated barrel into the map plane.
+     ctx.transform(1,0,-.32*Math.cos(aim)/.7,(.62-.18*Math.sin(aim))/.7,0,0);pill(-s*.055,-s*.69,s*.11,s*.72,3,'#716e59','#cebf99');pill(-s*.075,-s*.70,s*.15,s*.12,3,'#3d4c4c','#e5d5ab');pill(-s*.09,-s*.25,s*.18,s*.16,3,'#91815a','#d2c291');ctx.restore()}
    // Two artillery crew members remain present at every tier.
    soldier(-s*.28,s*.25,25,'#86905d','rifle',t*5);soldier(s*.27,s*.25,25,'#86905d','unarmed',t*5+1);
  }

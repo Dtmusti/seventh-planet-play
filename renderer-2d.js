@@ -192,7 +192,8 @@ function drawTowers() {
     const type=TOWER_TYPES[t.type]; ctx.save(); ctx.translate(t.x,t.y);
     const towerColor = t.buff > 0 ? "#fff0a4" : type.color, tier = Math.max(1, t.level || 1), scale = 1 + (tier - 1) * .14, radius = 27 * scale;
     if (window.StructureArt?.drawTower) {
-      const target = t.focusTarget && state.enemies.includes(t.focusTarget) ? t.focusTarget : state.enemies.find(enemy => type.target === "air" ? enemy.air : type.target === "ground" ? !enemy.air : true);
+      const shell = t.type === "artillery" && state.projectiles.find(p=>p.towerType===t.type && p.x===t.x && p.y===t.y);
+      const target = shell ? shell.target : t.focusTarget && state.enemies.includes(t.focusTarget) ? t.focusTarget : state.enemies.find(enemy => type.target === "air" ? enemy.air : type.target === "ground" ? !enemy.air : true);
       const targetX = target ? target.x - t.x : 1, targetY = target ? target.y - t.y : 0;
       ctx.globalAlpha = .12 + Math.min(1, Math.max(0, (t.fireFlash || 0) / .27)) * .08; ctx.fillStyle = towerColor; ctx.beginPath(); ctx.ellipse(0, size * .20, size * .30, size * .14, 0, 0, Math.PI * 2); ctx.fill();
       // The ground glow must not make the tower model transparent.
@@ -531,23 +532,61 @@ function creatureSeed(enemy) {
   for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;
   return Math.abs(h)%997/997;
 }
+// Cadence, step amplitude, attack gesture and secondary anatomy by species.
+const speciesMotion = {
+  venstag:[8,.32,"rack"], tharokApex:[5,.39,"tusk"], craghoof:[6,.31,"ridge"],
+  ashpuma:[10,.42,"whisker"], morrowram:[6,.36,"curl"], mossram:[5,.28,"curl"],
+  mossramElder:[4,.37,"curl"], geodehorn:[6,.26,"crystal"], geodehornElder:[4,.34,"crystal"],
+  steeltooth:[9,.26,"tusk"], acidBoar:[7,.41,"tusk"], thornDeer:[9,.39,"rack"],
+  mirrorChimera:[8,.29,"fan"], chimeraPrime:[6,.43,"fan"], ashStalker:[10,.35,"ridge"],
+  ashRaider:[9,.34,"ridge"], dawnSniper:[7,.26,"whisker"], coremaw:[5,.35,"tusk"],
+  radScavenger:[8,.38,"crest"], mutationCaller:[6,.31,"fan"],
+  skyreaver:[11,.44,"crest"], aegisDrake:[6,.34,"ridge"], aeralith:[8,.46,"crystal"],
+  sporekite:[7,.42,"feelers"], skydrake:[9,.45,"ridge"], hollowwing:[10,.32,"whisker"],
+  hollowwingPrime:[7,.49,"whisker"], crystalRaven:[12,.36,"crystal"], falloutMoth:[13,.31,"feelers"],
+  stormMatriarch:[5,.54,"fan"], riftcaller:[6,.33,"feelers"], vesperclaw:[10,.39,"tusk"],
+  lichenspider:[12,.28,"whisker"], latticeWeaver:[8,.32,"crystal"], bastionExo:[6,.28,"ridge"],
+  bastionPrime:[4,.36,"ridge"], reefCrawler:[8,.37,"fan"], isotopeWarden:[5,.32,"crest"],
+  riftRunner:[13,.36,"feelers"], radScorpion:[9,.33,"sting"], trenchElder:[4,.31,"tusk"],
+  bouldershell:[5,.34,"ridge"], veinback:[6,.27,"crystal"], roadbreaker:[4,.42,"tusk"],
+  trenchTurtle:[5,.26,"fan"], leadback:[4,.28,"ridge"], dreadmaw:[7,.4,"tusk"],
+  sarmWarden:[5,.27,"crest"], aquiferEel:[10,.25,"whisker"], razorsail:[9,.32,"fan"],
+  sinkjaw:[6,.38,"tusk"], tideHunter:[10,.36,"ridge"], needlefin:[12,.27,"crest"],
+  gliderRay:[7,.43,"whisker"], rayMatriarch:[4,.51,"fan"], shellwarden:[5,.35,"ridge"],
+  brineCrab:[9,.34,"feelers"], coralWeaver:[7,.28,"rack"], broodNautilus:[5,.31,"curl"],
+  abyssLeviathan:[4,.4,"whisker"], sporekiteMatriarch:[4,.32,"fan"], sporeling_zidenh:[8,.37,"fan"], sporeling:[11,.3,"feelers"],
+  rootstalker:[8,.41,"rack"], burrowspore:[6,.38,"ridge"], sporeMedic:[7,.29,"crest"],
+  gravemast:[4,.36,"ridge"], sarmColossus:[3,.42,"rack"], twinshade:[6,.39,"fan"],
+  reactorColossus:[4,.31,"crystal"], wasteTitan:[3,.38,"tusk"], riftling:[12,.31,"feelers"],
+  hatchling:[9,.38,"crest"], shardling:[8,.29,"crystal"], nautilusLarva:[7,.3,"whisker"],
+  radLarva:[11,.37,"sting"], alpha:[6,.42], tharok:[7,.38]
+};
 function drawProceduralCreature(enemy) {
+  const profile=enemy.type==="sporeling" && typeof PLANET!=="undefined" ? speciesMotion["sporeling_"+PLANET.id] : null;
+  const [tempo,stride,trait]=profile||speciesMotion[enemy.type]||[7,.22];
   const r=enemy.radius||12,form=ENEMY_VISUAL_FORMS[enemy.type]||(enemy.air?"winged":"quadruped");
-  const seed=creatureSeed(enemy),p=appSettings.reducedMotion?0:state.gameTime*7+(enemy.progress||0)*2;
+  const seed=creatureSeed(enemy),p=appSettings.reducedMotion?0:state.gameTime*(tempo+seed*.55)+(enemy.progress||0)*2+seed*6;
   const attack=creatureAttack(enemy),base=enemy.hit>0?"#fff5e6":(enemy.color||"#a86b52");
   const light=enemy.hit>0?"#fffaf0":creatureShade(base,.52),dark=creatureShade(base,-.58),ink="#29252a";
   const sway=appSettings.reducedMotion?0:Math.sin(p)*.12;
-  const limbSwing=appSettings.reducedMotion?0:Math.sin(p)*.22;
-  const lunge=attack?Math.sin(Math.PI*attack):0;
-  ctx.save();ctx.translate(enemy.x,enemyVisualY(enemy));ctx.rotate(aurexHeading(enemy));ctx.scale(enemyVisualScale(enemy),enemyVisualScale(enemy));ctx.translate(0,sway*r*.08);ctx.lineCap="round";ctx.lineJoin="round";
+  const limbSwing=appSettings.reducedMotion?0:Math.sin(p)*stride;
+  const lunge=attack?Math.pow(Math.sin(Math.PI*attack),1+seed*3):0;
+  ctx.save();ctx.translate(enemy.x,enemyVisualY(enemy));
+  ctx.beginPath();ctx.arc(0,0,enemyRoadRadius(enemy),0,Math.PI*2);ctx.clip();
+  ctx.rotate(aurexHeading(enemy));ctx.scale(enemyVisualScale(enemy),enemyVisualScale(enemy));ctx.translate(lunge*r*(.08+seed*.13),sway*r*(.23+seed*.32));
+  ctx.rotate((seed-.5)*(.15*Math.sin(p)+lunge*.54));ctx.lineCap="round";ctx.lineJoin="round";
   const body=(x=-r*.08,y=0,rx=r*.68,ry=r*.34,rot=0)=>{ctx.fillStyle=base;ctx.strokeStyle=ink;ctx.lineWidth=r*.09;ctx.beginPath();ctx.ellipse(x,y,rx,ry,rot,0,Math.PI*2);ctx.fill();ctx.stroke()};
   const eye=(x=r*.72,y=-r*.12,size=.065)=>{ctx.fillStyle=ink;ctx.beginPath();ctx.ellipse(x,y,r*size*1.65,r*size,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#fff1ab";ctx.beginPath();ctx.arc(x+r*size*.25,y,r*size*.48,0,Math.PI*2);ctx.fill()};
   const horn=(x,y,len,angle,stroke=light,width=.09)=>{ctx.strokeStyle=ink;ctx.lineWidth=r*width*1.5;ctx.beginPath();ctx.moveTo(x,y);ctx.quadraticCurveTo(x+Math.cos(angle)*len*.58,y+Math.sin(angle)*len*.58-r*.08,x+Math.cos(angle)*len,y+Math.sin(angle)*len);ctx.stroke();ctx.strokeStyle=stroke;ctx.lineWidth=r*width;ctx.beginPath();ctx.moveTo(x,y);ctx.quadraticCurveTo(x+Math.cos(angle)*len*.58,y+Math.sin(angle)*len*.58-r*.08,x+Math.cos(angle)*len,y+Math.sin(angle)*len);ctx.stroke()};
   const plate=(x,y,w,h,angle=0)=>{ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.fillStyle=light;ctx.strokeStyle=dark;ctx.lineWidth=r*.055;ctx.beginPath();ctx.moveTo(-w*.55,h*.35);ctx.lineTo(-w*.38,-h*.25);ctx.lineTo(0,-h*.62);ctx.lineTo(w*.48,-h*.18);ctx.lineTo(w*.55,h*.38);ctx.closePath();ctx.fill();ctx.stroke();ctx.restore()};
   if(form==="quadruped"){
     const jump=lunge*r*.2;
+    if(enemy.type==="alpha"){
+      for(let i=0;i<7;i++)plate(r*(.48-i*.16),-r*(.33+.11*Math.sin(i*.55)),r*.36,r*(.55-i*.04),-.55+sway+lunge*.34);
+      for(const side of [-1,1])horn(r*(.71+lunge*.22),-r*.2,r*.52,-2+side*.34+sway,"#ffe697",.12);
+    }
     ctx.strokeStyle=dark;ctx.lineWidth=r*.13;ctx.beginPath();ctx.moveTo(-r*.55,0);ctx.quadraticCurveTo(-r*(1.05+seed*.2),-r*.4,-r*(1.35+seed*.4),-r*.12+sway*r);ctx.stroke();
-    for(let k=0;k<4;k++)creatureLimb((k<2?r*.34:-r*.4),k%2?r*.12:-r*.1,r*(.55+(seed-.5)*.18),k<2?Math.PI/2:Math.PI/2,limbSwing+(k%2?Math.PI:0)+(k<2?lunge*.55:0),light,r*.105);
+    for(let k=0;k<4;k++)creatureLimb((k<2?r*.34:-r*.4),k%2?r*.12:-r*.1,r*(.55+(seed-.5)*.18),k<2?Math.PI/2:Math.PI/2,limbSwing*(k%2?-1:1)+(k<2?lunge*.55:0),light,r*.105);
     body(-r*.05,jump,r*(.66+seed*.15),r*(.32+seed*.06),-.05);
     ctx.save();ctx.translate(r*(.42+lunge*.22),-jump*.2);body(r*.34,-r*.08,r*.33,r*.21,-.1);
     ctx.fillStyle=ink;ctx.beginPath();ctx.moveTo(r*.42,-r*.01);ctx.lineTo(r*.82,-r*.11);ctx.lineTo(r*.65,r*(.12+lunge*.28));ctx.lineTo(r*.37,r*.12);ctx.closePath();ctx.fill();
@@ -560,7 +599,7 @@ function drawProceduralCreature(enemy) {
     for(const side of [-1,1]){ctx.fillStyle=base;ctx.strokeStyle=ink;ctx.lineWidth=r*.07;ctx.beginPath();ctx.moveTo(-r*.12,side*r*.03);ctx.quadraticCurveTo(r*.1,side*(r*.48+flap),r*(.35+seed*.4),side*(r*.88+flap));ctx.lineTo(r*.26,side*(r*.34+flap*.35));ctx.lineTo(-r*.37,side*r*.18);ctx.closePath();ctx.fill();ctx.stroke();for(let j=1;j<=3;j++){ctx.strokeStyle=light;ctx.lineWidth=r*.035;ctx.beginPath();ctx.moveTo(-r*.12,side*r*.06);ctx.lineTo(r*(.05+j*.1),side*(r*(.22+j*.15)+flap*.45));ctx.stroke()}}
     ctx.fillStyle=light;ctx.beginPath();ctx.moveTo(r*.2,-r*.18);ctx.lineTo(r*(.66+seed*.28),-r*.17);ctx.lineTo(r*.98,0);ctx.lineTo(r*.58,r*.12);ctx.lineTo(r*.22,r*.08);ctx.closePath();ctx.fill();eye(r*.62,-r*.09,.055);
     horn(r*.45,-r*.16,r*.3,-2.1,light,.065);
-    for(let k=0;k<2;k++)creatureLimb(-r*.16+k*r*.36,r*.12,r*.38,Math.PI/2,limbSwing+(k?Math.PI:0),light,r*.07,true);
+    for(let k=0;k<2;k++)creatureLimb(-r*.16+k*r*.36,r*.12,r*.38,Math.PI/2,limbSwing*(k?-1:1),light,r*.07,true);
     ctx.strokeStyle=dark;ctx.lineWidth=r*.07;ctx.beginPath();ctx.moveTo(-r*.52,0);ctx.quadraticCurveTo(-r*.95,r*.34,-r*(1.25+seed*.3),r*.1);ctx.stroke();
   } else if(form==="arthropod"){
     const legs=seed>.56?8:6;
@@ -571,7 +610,7 @@ function drawProceduralCreature(enemy) {
     ctx.strokeStyle=light;ctx.lineWidth=r*.055;for(let side of [-1,1]){ctx.beginPath();ctx.moveTo(r*.46,side*r*.03);ctx.quadraticCurveTo(r*.76,side*r*.38,r*(.8+lunge*.5),side*r*(.52+attack*.4));ctx.stroke()}
     eye(r*.5,-r*.12,.05);horn(r*.5,-r*.2,r*.37,-2.4,light,.05);
   } else if(form==="shell"){
-    for(let k=0;k<4;k++)creatureLimb(-r*.45+(k%2)*r*.9,k<2?-r*.12:r*.14,r*.58,k<2?-1:1,limbSwing+(k%2?Math.PI:0)+attack*.22,light,r*.12);
+    for(let k=0;k<4;k++)creatureLimb(-r*.45+(k%2)*r*.9,k<2?-r*.12:r*.14,r*.58,k<2?-1:1,limbSwing*(k%2?-1:1)+attack*.22,light,r*.12);
     body(-r*.12,0,r*.76,r*.55);
     ctx.fillStyle=dark;ctx.strokeStyle=ink;ctx.lineWidth=r*.08;ctx.beginPath();ctx.ellipse(-r*.12,-r*.11,r*.66,r*.48,0,Math.PI,Math.PI*2);ctx.lineTo(r*.54,r*.08);ctx.quadraticCurveTo(-r*.13,r*.42,-r*.78,r*.08);ctx.closePath();ctx.fill();ctx.stroke();
     for(let k=0;k<5;k++)plate(-r*.58+k*r*.23,-r*.28,r*.25,r*.31,0);
@@ -596,7 +635,7 @@ function drawProceduralCreature(enemy) {
     ctx.strokeStyle=dark;ctx.lineWidth=r*.09;ctx.beginPath();ctx.moveTo(-r*.48,0);ctx.quadraticCurveTo(-r*.88,r*.45,-r*(1.35+seed*.4),r*.64);ctx.stroke();
   } else if(form==="crab"){
     body(-r*.16,0,r*.53,r*.4,0);
-    for(let k=0;k<4;k++)for(let side of [-1,1])creatureLimb(-r*.42+k*r*.2,side*r*.1,r*.55,side*(.48+k*.2),limbSwing+(k%2?Math.PI:0),light,r*.08);
+    for(let k=0;k<4;k++)for(let side of [-1,1])creatureLimb(-r*.42+k*r*.2,side*r*.1,r*.55,side*(.48+k*.2),limbSwing*(k%2?-1:1),light,r*.08);
     for(let side of [-1,1]){const pinch=attack>.4&&attack<.8?-.5:0;ctx.strokeStyle=dark;ctx.lineWidth=r*.14;ctx.beginPath();ctx.moveTo(r*.18,side*r*.1);ctx.lineTo(r*.55,side*r*.42);ctx.lineTo(r*(.9+lunge*.2),side*r*(.38+pinch));ctx.stroke();ctx.fillStyle=light;ctx.beginPath();ctx.moveTo(r*(.82+lunge*.2),side*r*.35);ctx.lineTo(r*1.18,side*r*.22);ctx.lineTo(r*1.1,side*r*.5);ctx.closePath();ctx.fill();horn(r*.42,side*r*.32,r*.2,-1.2,light,.08)}
     for(let k=0;k<4;k++)plate(-r*.45+k*r*.2,-r*.2,r*.2,r*.24,-.2);eye(r*.38,-r*.15,.05);
   } else if(form==="cephalopod"){
@@ -610,16 +649,27 @@ function drawProceduralCreature(enemy) {
     for(let k=0;k<4;k++){ctx.fillStyle=light;ctx.beginPath();ctx.arc(r*(.1+k*.16),-r*(.57+Math.sin(k+seed)*.05),r*.045,0,Math.PI*2);ctx.fill()}
     eye(r*.46,-r*.47,.05);for(let k=0;k<3;k++)horn(r*.2+k*r*.12,-r*.67,r*.22,-2.0+k*.28,light,.045);
   } else if(form==="biped"||form==="skeleton"){
-    const torsoY=-r*.12;
-    for(let s of [-1,1])creatureLimb(-r*.2+s*r*.2,r*.12,r*.68,Math.PI/2+s*.12,limbSwing+(s>0?Math.PI:0),light,r*.11);
+    const torsoY=-r*(.12+sway*.48-lunge*.16);
+    if(enemy.type==="tharok"){
+      for(const side of [-1,1]){
+        const a=-1.8+side*.63+sway+lunge*.52;
+        horn(r*.3,torsoY-r*.44,r*.55,a,light,.12);
+        horn(r*(.3+.32*Math.cos(a)),torsoY-r*.44+r*.32*Math.sin(a),r*.21,a+side*.7,light,.06);
+        const shoulder=r*(.12+side*.16), elbow=shoulder+r*(.25+lunge*.19);
+        const bend=torsoY+r*(.22+side*sway-lunge*.26);
+        horn(shoulder,torsoY-r*.12,Math.hypot(elbow-shoulder,bend-torsoY+r*.12),Math.atan2(bend-torsoY+r*.12,elbow-shoulder),base,.16);
+        creatureLimb(elbow,bend,r*.53,.85-lunge*1.18,side*limbSwing,light,r*.13);
+      }
+    }
+    for(let s of [-1,1])creatureLimb(-r*.2+s*r*.2,r*.12,r*.68,Math.PI/2+s*.12,limbSwing*(s>0?-1:1),light,r*.11);
     body(-r*.12,torsoY,r*.42,r*.47,0);
-    for(let s of [-1,1]){creatureLimb(-r*.35,torsoY-r*.12,r*.58,s<0?-.65:1.05,limbSwing+(s>0?attack*.9:0),light,r*.095);horn(-r*.12,torsoY+r*.34,r*.21,s<0?.4:2.6,light,.055)}
+    if(enemy.type!=="tharok")for(let s of [-1,1]){creatureLimb(-r*.35,torsoY-r*.12,r*.58,s<0?-.65:1.05,limbSwing+(s>0?attack*.9:0),light,r*.095);horn(-r*.12,torsoY+r*.34,r*.21,s<0?.4:2.6,light,.055)}
     if(form==="skeleton")for(let k=0;k<5;k++){ctx.strokeStyle=light;ctx.lineWidth=r*.045;ctx.beginPath();ctx.ellipse(-r*.12,torsoY-r*.2+k*r*.12,r*.29,r*.12,0,0,Math.PI*2);ctx.stroke()}
     ctx.fillStyle=light;ctx.beginPath();ctx.ellipse(r*.28,-r*.47,r*.25,r*.2,0,0,Math.PI*2);ctx.fill();eye(r*.39,-r*.48,.055);
     horn(r*.25,-r*.58,r*.28,-2.1,light,.06);
   } else if(form==="colossus"){
     body(-r*.12,-r*.15,r*.66,r*.54,0);
-    for(let s of [-1,1]){creatureLimb(-r*.48,r*.08,r*.84,Math.PI/2+s*.08,limbSwing+(s>0?Math.PI:0),light,r*.17,false);creatureLimb(r*.22,-r*.36,r*.7,s<0?-.8:.95,limbSwing+(s>0?attack*.8:0),light,r*.2,false)}
+    for(let s of [-1,1]){creatureLimb(-r*.48,r*.08,r*.84,Math.PI/2+s*.08,limbSwing*(s>0?-1:1),light,r*.17,false);creatureLimb(r*.22,-r*.36,r*.7,s<0?-.8:.95,limbSwing+(s>0?attack*.8:0),light,r*.2,false)}
     ctx.fillStyle=base;ctx.strokeStyle=ink;ctx.lineWidth=r*.09;ctx.beginPath();ctx.ellipse(r*.4,-r*.63,r*.32,r*.27,0,0,Math.PI*2);ctx.fill();ctx.stroke();
     for(let k=0;k<4;k++)plate(-r*.48+k*r*.25,-r*.38,r*.28,r*.35,-.1);
     eye(r*.52,-r*.68,.06);horn(r*.23,-r*.82,r*.3,-2.2,light,.1);horn(r*.48,-r*.82,r*.22,-1.8,light,.08);
@@ -628,6 +678,38 @@ function drawProceduralCreature(enemy) {
     // Compact segmented larva with hooked mouth and many short gripping prolegs.
     for(let k=0;k<7;k++){const x=-r*.82+k*r*.23,y=Math.sin(p*.45+k*.7)*r*.11;ctx.fillStyle=k%2?base:light;ctx.strokeStyle=dark;ctx.lineWidth=r*.05;ctx.beginPath();ctx.ellipse(x,y,r*(.25+(6-k)*.012),r*(.22+(6-k)*.01),0,0,Math.PI*2);ctx.fill();ctx.stroke();if(k%2===0)creatureLimb(x,y+r*.11,r*.3,Math.PI/2,limbSwing+k*.3,light,r*.06,true)}
     ctx.save();ctx.translate(lunge*r*.25,0);ctx.fillStyle=base;ctx.beginPath();ctx.ellipse(r*.79,-r*.08,r*.27,r*.22,0,0,Math.PI*2);ctx.fill();eye(r*.86,-r*.18,.045);horn(r*.91,r*.04,r*.23,.7,light,.05);ctx.restore();
+  }
+  // Independent joint tracks for paired horns, feelers, fins and tails.
+  const flick=Math.sin(p*1.3)*.13, reach=.3+seed*.18;
+  if(trait==="sting"){
+    let x=-r*.54,y=0;
+    for(let i=0;i<6;i++){
+      const a=3.45+i*.59+flick+lunge*.52;
+      horn(x,y,r*.21,a,i===5?light:base,.13-i*.014);
+      x+=Math.cos(a)*r*.21;y+=Math.sin(a)*r*.21;
+    }
+  }else if(["ridge","crystal","fan","crest"].includes(trait)){
+    const count={ridge:6,crystal:3,fan:5,crest:2}[trait];
+    for(let i=0;i<count;i++){
+      const u=i/(count-1),wave=Math.sin(p+i*.7);
+      plate(r*((trait==="crest"?.48:-.55)+u*.52),-r*.27,
+        r*(trait==="fan"?.35:.22),r*(reach+.14*wave+.28*lunge+(trait==="crystal"?.22:0)),
+        -.7+u*.63+flick+lunge*.5);
+    }
+  }else if(trait==="curl"){
+    ctx.strokeStyle=light;ctx.lineWidth=r*.12;
+    ctx.beginPath();ctx.arc(r*.54,-r*.18,r*(.23+seed*.08),-.4+lunge,5+flick);ctx.stroke();
+  }else if(trait){
+    for(const side of [-1,1]){
+      const a={rack:-1.7+side*.5,feelers:side*.68,whisker:side*.35,tusk:-.52+side*.26}[trait]+flick+side*lunge*.46;
+      const x=r*.56,y=side*r*.16;
+      horn(x,y,r*reach,a,light,trait==="tusk"?.13:.054);
+      if(trait!=="tusk"){
+        const tipX=x+r*reach*Math.cos(a),tipY=y+r*reach*Math.sin(a);
+        horn(tipX,tipY,r*.25,a+side*(.38+flick*2),light,.038);
+        if(trait==="rack")horn(tipX,tipY,r*.22,a-side*.68,light,.05);
+      }
+    }
   }
   if(enemy.meleeTarget&&attack>.58&&attack<.78&&!appSettings.reducedMotion){ctx.globalAlpha=.68;ctx.strokeStyle=light;ctx.lineWidth=Math.max(1,r*.09);ctx.beginPath();ctx.arc(r*.58,0,r*.46,-.85,.48);ctx.stroke();ctx.globalAlpha=1}
   ctx.restore();
@@ -645,13 +727,9 @@ function drawEnemies() {
       ctx.save(); ctx.translate(e.x, enemyVisualY(e));
       if (e.portalEmpowered) { ctx.shadowColor = "#dfff55"; ctx.shadowBlur = 20; }
     } else {
-      const atlasDrawn = window.EnemyAtlasArt?.draw(ctx, e, state.gameTime, size) || false;
-      if (!atlasDrawn) {
-        ctx.restore();
-        drawProceduralCreature(e);
-        ctx.save(); ctx.translate(e.x, enemyVisualY(e));
-        if (e.portalEmpowered) { ctx.shadowColor = "#dfff55"; ctx.shadowBlur = 20; }
-      }
+      ctx.restore();
+      drawProceduralCreature(e);
+      ctx.save(); ctx.translate(e.x, enemyVisualY(e));
     }
     ctx.shadowBlur = 0;
     if (e.meleeTarget && !appSettings.reducedMotion) {
@@ -749,25 +827,88 @@ function drawOutpostPoisonZones() {
     });
   });
 }
-function drawIceStormProjectile(projectile) {
-  const target = projectile.target;
-  if (!state.enemies.includes(target)) return;
-  const level = projectile.level || 1, phase = state.gameTime * 8 + target.progress * 3, alpha = Math.max(0, projectile.life / (projectile.duration || .16)), radius = Math.max(28, projectile.splash || 30) * (1 + (level - 1) * .12);
+// Cosmetic only. Keep the simulation's impact clock.
+function drawTierShot(p) {
+  const n=p.level||1, quiet=appSettings.reducedMotion;
+  const t=quiet?.65:Math.min(1,1-p.life/p.duration);
+  const dx=p.target.x-p.x, dy=enemyVisualY(p.target)-p.y;
+  const unit=size*.82;
   ctx.save();
-  // Sabit sayıda yay; bu efekt parçacık ya da zamanlayıcı üretmez.
-  ctx.translate(target.x, enemyVisualY(target)); ctx.globalAlpha = alpha * .34; ctx.strokeStyle = "#bff8ff"; ctx.shadowColor = "#81eaff"; ctx.shadowBlur = 10; ctx.lineWidth = 2;
-  for (let ring = 0; ring < 2 + level; ring++) {
-    const ringRadius = radius * (.42 + ring * .24) + Math.sin(phase + ring) * 3;
-    ctx.setLineDash([5 + ring * 2, 7]); ctx.lineDashOffset = -phase * 9 - ring * 11;
-    ctx.beginPath(); ctx.arc(0, 0, ringRadius, phase * .28 + ring, phase * .28 + ring + Math.PI * 1.25); ctx.stroke();
-  }
-  ctx.setLineDash([]); ctx.shadowBlur = 0;
-  for (let flake = 0; flake < 4 + level * 2; flake++) {
-    const angle = phase * .72 + flake * Math.PI * 2 / (4 + level * 2), distanceFromCenter = radius * (.22 + (flake % 3) * .19);
-    ctx.save(); ctx.translate(Math.cos(angle) * distanceFromCenter, Math.sin(angle) * distanceFromCenter); ctx.rotate(angle + phase); ctx.globalAlpha = alpha * .58; ctx.fillStyle = "#dffcff"; ctx.fillRect(-1.5, -5, 3, 10); ctx.restore();
+  ctx.translate(p.x,p.y);
+  ctx.lineCap="round";
+  if(p.towerType==="ice"){
+    const source=state.towers.find(tower=>tower.type==="ice" && tower.x===p.x && tower.y===p.y);
+    const R=source?towerStats(source).range:TOWER_TYPES.ice.range, spin=quiet?0:t*1.4;
+    const fog=ctx.createRadialGradient(0,0,0,0,0,R);
+    fog.addColorStop(0,"#e5ffff55");
+    fog.addColorStop(.75,"#78cbff44");
+    fog.addColorStop(1,"#acfaff12");
+    ctx.fillStyle=fog;
+    ctx.globalAlpha=quiet?.45:Math.sin(Math.PI*t)**.5;
+    ctx.beginPath();ctx.arc(0,0,R,0,Math.PI*2);ctx.clip();ctx.fill();
+    for(let j=0;j<n;j++){
+      ctx.strokeStyle=["#dbffffbb","#83d7ffbb","#ffffffcc"][j];
+      ctx.lineWidth=1+j*.6;
+      ctx.beginPath();
+      for(let i=0;i<58;i++){
+        const a=i*2.4+spin*(1+j*.25)+j, r=R*Math.sqrt((i+.5)/58);
+        ctx.moveTo(r*Math.cos(a),r*Math.sin(a));
+        ctx.arc(0,0,r,a,a+.025+(i%9===0?.48:.014*n));
+      }
+      ctx.stroke();
+    }
+  } else if(p.towerType==="artillery"){
+    const a=Math.atan2(p.target.y-p.y,dx);
+    const x=unit*(.32*Math.cos(a)-(n-1)*.095), y=unit*(-.8+.18*Math.sin(a));
+    const lift=Math.min(110,28+Math.hypot(dx,dy)*.21)*(.75+.2*n);
+    ctx.shadowColor="#ff541b";ctx.shadowBlur=4+n;
+    for(let i=6*n;i>=0;i--){
+      const u=Math.max(0,t-i*.016);
+      ctx.fillStyle=i>4?"#ff6322":i?"#ffbd47":"#fffbd3";
+      ctx.globalAlpha=1-i/(6*n+1);
+      ctx.beginPath();ctx.arc(x+(dx-x)*u,y+(dy-y)*u-4*lift*u*(1-u),
+        (2+n)*ctx.globalAlpha+.5,0,Math.PI*2);ctx.fill();
+    }
+  } else {
+    const h=unit*.64, d=Math.hypot(dx,dy+h);
+    ctx.translate(0,-h);ctx.rotate(Math.atan2(dy+h,dx));
+    if(p.towerType==="chain"){
+      const bolt=(x,y,len,drift,count,width)=>{
+        ctx.beginPath();ctx.moveTo(x,y);
+        for(let i=1;i<=count;i++){
+          const u=i/count;
+          ctx.lineTo(x+len*u,y+drift*u+(i===count?0:Math.sin(i*37+x+Math.floor(t*6)*13)*Math.min(len*.14,4+n*3)));
+        }
+        ctx.strokeStyle="#9f65ff";ctx.lineWidth=width*2.4;ctx.stroke();
+        ctx.strokeStyle="#edffff";ctx.lineWidth=width;ctx.stroke();
+      };
+      ctx.shadowColor="#8655ff";ctx.shadowBlur=4+n;
+      for(let i=0;i<n*n;i++)bolt(d*(.15+.56*i/(n*n)),0,d*.19,(i%2?1:-1)*(9+n*6+i),5,.7+n*.16);
+      bolt(0,0,d,0,9+n*3,1+n*.55);
+    } else {
+      ctx.shadowBlur=5;ctx.shadowColor="#ffb638";
+      for(let i=0;i<2+n*2;i++){
+        const u=(t+i/(2+n*2))%1;
+        ctx.strokeStyle=["#fff3a6","#ffbf57","#fffde2"][i%n];
+        ctx.lineWidth=1+n*.65;
+        ctx.beginPath();ctx.ellipse(d*u-5,0,5,4+u*(9+n*7),0,-1.45,1.45);ctx.stroke();
+      }
+    }
   }
   ctx.restore();
 }
+function drawEmbers(e){
+  if(appSettings.reducedMotion)return;
+  const t=1-e.life/e.duration;
+  ctx.save();ctx.globalAlpha=1-t;
+  for(let i=0;i<7*e.visualLevel;i++){
+    const a=i*2.4,r=t*(12+i%5*4+e.visualLevel*4);
+    ctx.fillStyle=i%2?"#ff812e":"#fff19b";
+    ctx.fillRect(e.x+r*Math.cos(a),e.y+r*Math.sin(a)*.55-42*t*(1-t),2.5,2.5);
+  }
+  ctx.restore();
+}
+
 function drawFlameBreathProjectile(projectile) {
   const target = projectile.target;
   if (!state.enemies.includes(target)) return;
@@ -793,7 +934,7 @@ function drawProjectiles() {
       });
       return;
     }
-    if (p.kind === "iceStorm") return drawIceStormProjectile(p);
+    if (["chain","resonator","artillery","ice"].includes(p.towerType)) return drawTierShot(p);
     if (p.kind === "flameBreath") return drawFlameBreathProjectile(p);
     if (!state.enemies.includes(p.target)) return;
     const level = p.level || 1, visualScale = 1 + (level - 1) * .28, alpha = Math.max(0, p.life / (p.duration || .16));
@@ -804,7 +945,7 @@ function drawProjectiles() {
     if (p.towerType === "cannon") { const dx = p.target.x - p.x, dy = enemyVisualY(p.target) - p.y, length = Math.hypot(dx, dy) || 1, ux = dx / length, uy = dy / length; ctx.globalAlpha = alpha; ctx.fillStyle = "#fff3bf"; ctx.beginPath(); ctx.arc(p.target.x - ux * 10, enemyVisualY(p.target) - uy * 10, 4 + level * 2, 0, Math.PI * 2); ctx.fill(); }
     ctx.restore();
   });
-  state.effects.forEach(e => { if (e.kind === "lava") return; const life = e.duration || .34, intensity = e.visualLevel || 1; ctx.save(); ctx.globalAlpha = Math.min(1, e.life / life); ctx.strokeStyle = e.color; ctx.shadowColor = e.color; ctx.shadowBlur = 5 * intensity; ctx.lineWidth = 3 * (1 + (intensity - 1) * .3); ctx.beginPath(); ctx.arc(e.x, e.y, e.radius * (1 - e.life / life * .25), 0, Math.PI * 2); ctx.stroke(); ctx.restore(); });
+  state.effects.forEach(e => { if (e.kind === "lava") return; if(e.visualLevel && e.duration===.22+e.visualLevel*.025 && (e.color===TOWER_TYPES.artillery.color || (e.color==="#fff8a8" && e.radius>=TOWER_TYPES.artillery.splash))) drawEmbers(e); const life = e.duration || .34, intensity = e.visualLevel || 1; ctx.save(); ctx.globalAlpha = Math.min(1, e.life / life); ctx.strokeStyle = e.color; ctx.shadowColor = e.color; ctx.shadowBlur = 5 * intensity; ctx.lineWidth = 3 * (1 + (intensity - 1) * .3); ctx.beginPath(); ctx.arc(e.x, e.y, e.radius * (1 - e.life / life * .25), 0, Math.PI * 2); ctx.stroke(); ctx.restore(); });
 }
 function drawLootChests() {
   state.lootChests.forEach(chest => {
