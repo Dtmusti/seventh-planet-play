@@ -979,7 +979,7 @@ function drawFlameBreathProjectile(projectile) {
 // Keep visual playback independent of projectile resolution and damage.
 const tierPlayback = new Map();
 const tierTypes = new Set(["chain","resonator","artillery","ice","aegis"]);
-const shotTimeScale = 4;
+const shotTimeScale = {chain:4/2.5, resonator:4*2};
 let playbackSource;
 function drawTierPlayback() {
   if (playbackSource !== state.projectiles) {
@@ -992,7 +992,7 @@ function drawTierPlayback() {
     tierPlayback.set(p, {start:state.gameTime - (duration - p.life), duration});
   }
   for (const [p, track] of tierPlayback) {
-    const age = (state.gameTime - track.start) / shotTimeScale;
+    const age = (state.gameTime - track.start) / (shotTimeScale[p.towerType] ?? 4);
     if (p.resolved && !track.impact) track.impact = {...p.target};
     const target = p.towerType==="aegis" && p.target.hp>0 ? p.target : track.impact || p.target;
     if (p.towerType==="aegis" && age>=0 && age<track.duration) {
