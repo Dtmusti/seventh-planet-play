@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SEVENTH PLANET — Tower Defense</title>
+    <meta name="description" content="Beş gezegende kolonileri savun. SEVENTH PLANET tower-defense prototipini tarayıcında oyna." />
+    <meta property="og:title" content="SEVENTH PLANET" />
+    <meta property="og:description" content="Beş gezegen, büyüyen savunma hatları ve sonsuz mod. Tarayıcında oyna." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://dtmusti.github.io/seventh-planet-play/" />
+    <meta property="og:image" content="https://dtmusti.github.io/seventh-planet-play/assets/main-menu-galaxy.png" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="sarm-demo.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">SEVENTH PLANET // PROTOTIP 0.1</p>
+          <h1>Sarm Savunma Komutanlığı</h1>
+          <button id="campaign-button" class="campaign-button">✦ Kampanya Haritası</button>
+        </div>
+        <button id="top-home-button" class="top-corner-button top-corner-left" type="button">← Ana Menü</button>
+        <button id="pause-menu-button" class="top-corner-button top-corner-right" type="button" aria-label="Esc tuşu gibi oyun menüsünü aç"><kbd>Esc</kbd> Menü</button>
+        <div class="stats" aria-label="Kaynaklar">
+          <span>Kredi <strong id="credits">0</strong><small id="credit-income">+0 / dalga · Maks: ∞</small></span>
+          <span>Demir <strong id="iron">0</strong><small id="iron-income">+0 / dalga · Maks: ∞</small></span>
+          <span id="local-resource-name">Sarmit <strong id="sarmit">0</strong><small id="sarmit-income">+0 / dalga · Maks: ∞</small></span>
+          <span>Şehir <strong id="city-health">30 / 30</strong></span>
+          <span>Dalga <strong id="wave-label">Hazır</strong></span>
+          <span>Mod <strong id="difficulty-label">Normal</strong></span>
+          <span id="research-indicator" class="research-indicator hidden" title="Aktif laboratuvar araştırması">⌬</span>
+          <span class="speed-stat">Hız <strong id="speed-label">1x</strong><span class="speed-controls"><button id="speed-down" title="Yavaşlat">◀</button><button id="speed-toggle" title="Duraklat">⏸</button><button id="speed-up" title="Hızlandır">▶</button></span></span>
+        </div>
+      </header>
+
+      <section class="game-layout">
+        <aside class="panel build-panel">
+          <h3>Mira Saren</h3>
+          <p class="muted">Sarm uzmanı. Her dalgada 3 Komuta Rezonansı alır.</p>
+          <div class="ability-slot" data-hero-ability="shock"><button id="shock-button" class="ability-button">
+            <span>[Q] Sarmit Şoku</span><small id="shock-detail">1 rezonans</small>
+          </button>
+          </div>
+          <div class="ability-slot" data-hero-ability="ignition"><button id="ignition-button" class="ability-button secondary">
+            <span>[E] Ateşleme Protokolü</span><small>2 rezonans</small>
+          </button>
+          </div>
+          <p id="resonance-label" class="resonance">Komuta Rezonansı: 0 / 3</p>
+          <div class="divider"></div>
+          <h2>Savunma Dizilimi</h2>
+          <p class="muted">Bir kule seç, sonra turuncu yol dışındaki bir altıgene tıkla.</p>
+          <div id="tower-buttons" class="tower-buttons"></div>
+        </aside>
+
+        <section class="battlefield-column">
+          <section class="battlefield-wrap">
+            <canvas id="battlefield" width="1120" height="760" aria-label="Sarm savunma haritası"></canvas>
+            <div id="enemy-info" class="enemy-info hidden">
+              <strong>Hedef bilgisi</strong>
+              <span>Bir düşmana tıkla.</span>
+            </div>
+            <div id="banner" class="banner">Sarm kubbesini savun. İlk dalgayı başlat.</div>
+            <div id="route-reminder" class="route-reminder hidden">Yeni yol hücresi seç</div>
+            <div id="lab-reminder" class="lab-reminder hidden"><span>⌬ Aktif araştırma yok.</span><button id="lab-reminder-go">Laboratuvara Git</button><button id="lab-reminder-skip">Bu dalgayı başlat</button></div>
+            <button id="loot-button" class="loot-button hidden">◈ Ganimet sandıklarını aç</button>
+            <div id="choice-modal" class="choice-modal hidden" role="dialog" aria-modal="true">
+              <div class="choice-card">
+                <p class="eyebrow">KAHRAMAN GELİŞTİRMESİ</p>
+                <h2>Bir yeteneği geliştir</h2>
+                <p>5. dalgaya girerken yalnızca bir taktik güçlenir.</p>
+                <div class="choice-actions">
+                  <button data-upgrade="shock">Sarmit Şoku +1<br><small>Alan hasarı artar, yanma uzar.</small></button>
+                  <button data-upgrade="ignition">Ateşleme Protokolü +1<br><small>Kule güçlendirmesi büyür.</small></button>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section class="map-bottom-bar" aria-label="Savaş öncesi bilgi alanı">
+            <article id="center-modal" class="center-purchase-panel hidden">
+              <p class="eyebrow">KAYNAK MERKEZİ</p>
+              <h2 id="center-briefing-title">Merkez</h2>
+              <p id="center-briefing-copy">Bilgi yükleniyor.</p>
+              <div class="inline-actions">
+                <button id="confirm-center">Aktifleştir</button>
+                <button id="cancel-center">Vazgeç</button>
+              </div>
+            </article>
+            <article id="route-modal" class="route-panel hidden" aria-label="Savunma rotası seçimi">
+              <p class="eyebrow">SAVUNMA ROTASI</p>
+              <h2 id="route-choice-title">Yeni yol hücreleri seç</h2>
+              <p id="route-choice-copy">Yeni turuncu hücre öncekiyle ortak kenar paylaşmalı.</p>
+              <div class="route-inline"><strong id="route-selection-count">0 / 3 seçildi</strong><button id="finish-route">Yolu Onayla</button></div>
+            </article>
+            <article id="depot-panel" class="depot-panel hidden" aria-label="Kuantum Deposu bilgisi">
+              <p class="eyebrow">KUANTUM DEPOSU</p>
+              <h2 id="depot-title">Dünya Aktarım Ağı</h2>
+              <p id="depot-copy">Korunan malzemeler yükleniyor.</p>
+              <button id="close-depot">Kapat</button>
+            </article>
+            <article id="market-modal" class="market-panel hidden" aria-label="Galaktik Pazar Yeri">
+              <p class="eyebrow">GALAKTİK PAZAR YERİ</p>
+              <h2>Kaynak Takası</h2>
+              <p>Her kaynak türünün fiyatı, o takas yapıldıkça artar.</p>
+              <div id="market-actions" class="market-actions"></div>
+              <button id="close-market">Kapat</button>
+            </article>
+            <article id="lab-modal" class="lab-panel hidden" aria-label="Araştırma Laboratuvarı">
+              <p class="eyebrow">ARAŞTIRMA LABORATUVARI</p>
+              <h2>Bir araştırma başlat</h2>
+              <p id="research-status">Her araştırma bir dalga sürer. Aynı anda yalnızca bir araştırma yürütülebilir.</p>
+              <section id="research-progress" class="research-progress hidden" aria-live="polite"></section>
+              <div id="research-actions" class="research-map"></div>
+              <button id="close-lab">Kapat</button>
+            </article>
+            <article id="next-wave-intel" class="next-wave-intel">
+              <p class="eyebrow">SONRAKİ DALGA İSTİHBARATI</p>
+              <h2 id="next-wave-title">Dalga 1 - İlk Temas</h2>
+              <p id="next-wave-copy">12 × Aurex</p>
+            </article>
+          </section>
+        </section>
+
+        <aside class="panel command-panel">
+          <h2>Operasyon</h2>
+          <div class="wave-card">
+            <span id="wave-name">Dalga 1 - İlk Temas</span>
+            <p id="wave-description">12 Aurex yaklaşıyor.</p>
+          </div>
+          <button id="start-wave" class="primary-action" type="button">Dalgayı Başlat</button>
+          <button id="finish-route-quick" class="secondary-action route-confirm-quick hidden" type="button">Yolu Onayla</button>
+          <button id="pause-button" class="secondary-action">Duraklat / Devam · Space</button>
+          <button id="new-operation" class="secondary-action">Yeni Operasyon Başlat</button>
+          <section class="cloud-account" aria-label="Bulut kaydı">
+            <p class="eyebrow">BULUT KAYDI</p>
+            <p id="cloud-status" class="cloud-status">Yerel kayıt etkin.</p>
+            <form id="cloud-auth-form" class="cloud-auth-form">
+              <input id="cloud-email" type="email" autocomplete="email" placeholder="E-posta" />
+              <input id="cloud-password" type="password" autocomplete="current-password" placeholder="Şifre (en az 6 karakter)" />
+              <div><button id="cloud-sign-in" type="submit">Giriş yap</button><button id="cloud-sign-up" type="button">Hesap oluştur</button></div>
+              <button id="cloud-reset" type="button">Şifremi unuttum</button>
+            </form>
+            <button id="cloud-sign-out" class="cloud-sign-out hidden">Hesaptan çık</button>
+          </section>
+          <p id="selected-info" class="selected-info">Kule seçilmedi.</p>
+          <div id="tower-info" class="tower-info">
+            <strong>Kule bilgisi</strong>
+            <span>Bir kuleye gel veya tıkla.</span>
+            <button id="tower-upgrade" class="upgrade-action" disabled>Seviye Yükselt</button>
+          </div>
+          <div class="divider"></div>
+          <h3>Şehir Yapıları</h3>
+          <p class="muted">Kubbe içindeki yapılar dalga sürerken de kurulabilir.</p>
+          <div id="city-buttons" class="city-buttons"></div>
+          <p id="perk-summary" class="perk-summary">Aktif geliştirme yok.</p>
+          <div class="divider"></div>
+          <h3>Görev Notu</h3>
+          <p id="mission-note" class="muted">Tek rota, uzun bir savunma hattına dönüştürülebilir. Kuleleri kıvrımlı yolun iç tarafına yerleştir.</p>
+          <div class="legend">
+            <span><i class="legend-path"></i>Düşman rotası</span>
+            <span><i class="legend-slot"></i>İnşa hücresi</span>
+          </div>
+          <p class="shortcut-note">Kule: 1–0 · Yetenek: Q / E<br>Şehir: Z / X / C / V / B / N / M<br>Harita: W / A / S / D · Duraklat: Space<br>Hız: F geri · G ileri</p>
+        </aside>
+      </section>
+
+      <div id="reward-modal" class="choice-modal page-modal hidden" role="dialog" aria-modal="true">
+        <div class="choice-card reward-card">
+          <p class="eyebrow">ÖZEL HEDEF İMHA EDİLDİ</p>
+          <h2>Bir savaş geliştirmesi seç</h2>
+          <p>Bosslar ve özel düşmanlar üç rasgele taktik seçenek getirir. Yalnızca biri alınabilir.</p>
+          <div id="reward-actions" class="choice-actions reward-actions"></div>
+        </div>
+      </div>
+
+      <div id="banner-choice-modal" class="choice-modal page-modal hidden" role="dialog" aria-modal="true" aria-label="Komuta sancağı seçimi">
+        <div class="choice-card banner-choice-card">
+          <p class="eyebrow">KOMUTA SANCAĞI</p>
+          <h2>Harekât doktrinini seç</h2>
+          <p>Her beş dalgada bir yalnızca bir sancak kalıcı olarak harekâta katılır.</p>
+          <div id="banner-choice-actions" class="choice-actions reward-actions"></div>
+        </div>
+      </div>
+
+      <div id="game-over-modal" class="choice-modal page-modal hidden" role="dialog" aria-modal="true">
+        <div class="choice-card game-over-card">
+          <p class="eyebrow">KUBBE DÜŞTÜ</p>
+          <h2>Operasyon kaybedildi</h2>
+          <p id="game-over-copy">Kaynakların durumu hesaplanıyor.</p>
+          <div class="choice-actions">
+            <button id="return-menu"><strong>Ana Menüye Dön</strong><small>Yeni ve temiz bir operasyon başlat.</small></button>
+            <button id="continue-run"><strong>Yeni Koşuya Devam Et</strong><small>Binalar ve savunma sıfırlanır.</small></button>
+          </div>
+        </div>
+      </div>
+
+      <div id="pause-menu-modal" class="choice-modal page-modal hidden" role="dialog" aria-modal="true" aria-label="Oyun duraklatma menüsü">
+        <div class="choice-card pause-menu-card">
+          <p class="eyebrow">OPERASYON DURAKLATILDI</p>
+          <h2>Komuta Menüsü</h2>
+          <p>Harekât kaydın korunur. Ana menüye döndüğünde kaldığın operasyona Devam Et ile geri dönebilirsin.</p>
+          <div class="pause-menu-actions">
+            <button id="pause-menu-resume" class="primary-action"><strong>Devam Et</strong><small>Harekâta geri dön.</small></button>
+            <button id="pause-menu-home" class="secondary-action"><strong>Ana Menüye Dön</strong><small>Operasyonun kaydedilir.</small></button>
+            <button id="pause-menu-settings" class="secondary-action"><strong>Ayarlar</strong><small>Görsel tercihlerini düzenle.</small></button>
+            <button id="pause-menu-exit" class="secondary-action pause-exit-action"><strong>Oyundan Çık</strong><small>Masaüstü sürümünde uygulamayı kapatacak.</small></button>
+          </div>
+          <p id="pause-exit-note" class="pause-exit-note hidden">Tarayıcı prototipinde güvenlik nedeniyle sekmeyi doğrudan kapatamıyorum. Çıkmak için bu Safari sekmesini kapatabilirsin; kayıtların korunur.</p>
+        </div>
+      </div>
+
+      <div id="main-menu-modal" class="choice-modal page-modal main-menu-modal hidden" role="dialog" aria-modal="true" aria-label="Seventh Planet ana menüsü">
+        <div class="main-menu-shell">
+          <section class="main-menu-intro">
+            <p class="menu-kicker">2680 // GALAKTİK CUMHURİYET</p>
+            <p class="menu-title-mark">SEVENTH PLANET</p>
+            <h2>Galaktik Savunma</h2>
+            <p class="menu-lede">İnsanlığın genişlediği her dünyada, savunulacak bir şehir ve verilecek zor bir karar vardır.</p>
+            <div class="menu-story-tease">
+              <span>◌</span>
+              <div><strong>Başlangıç Protokolü</strong><small>Dünya, Sarmit, Cumhuriyet ve yedi gezegenin bedeli.</small></div>
+            </div>
+          </section>
+          <section class="main-menu-actions" aria-label="Ana menü seçenekleri">
+            <button id="menu-play" class="main-menu-action primary"><strong>Oyuna Başla</strong><small>Galaktik harekât haritasını aç.</small></button>
+            <button id="menu-continue" class="main-menu-action"><strong>Devam Et</strong><small id="menu-continue-copy">Kayıtlar aranıyor…</small></button>
+            <button id="menu-story" class="main-menu-action story"><strong>Hikâyeyi İzle</strong><small>Görselli başlangıç sinematiğini aç.</small></button>
+            <button id="menu-settings" class="main-menu-action"><strong>Ayarlar</strong><small>Hareket ve görsel tercihlerini düzenle.</small></button>
+            <button id="menu-exit" class="main-menu-action exit"><strong>Çıkış</strong><small>Bu oturumu güvenle kapatma bilgisi.</small></button>
+            <p id="menu-exit-note" class="menu-exit-note hidden">Kayıtların güvende. Oyundan çıkmak için bu tarayıcı sekmesini kapatabilirsin.</p>
+          </section>
+          <footer class="main-menu-footer">Yedi gezegen. Tek savunma ağı. Komuta senin elinde.</footer>
+        </div>
+      </div>
+
+      <div id="story-modal" class="choice-modal page-modal story-modal hidden" role="dialog" aria-modal="true" aria-label="Başlangıç Protokolü hikâyesi">
+        <section class="story-card">
+          <header class="story-heading">
+            <div><p class="eyebrow">SEVENTH PLANET // KAYIT 01</p><h2>Başlangıç Protokolü</h2></div>
+            <button id="close-story" class="campaign-close">Kapat · Esc</button>
+          </header>
+          <section id="story-cinematic" class="story-cinematic" aria-live="polite">
+            <img id="story-scene-image" src="assets/story-earth.png" alt="Seventh Planet hikâyesinden sinematik sahne" />
+            <div class="story-vignette"></div>
+            <div class="story-scene-copy"><p id="story-scene-number" class="eyebrow">KAYIT 01 / 05</p><h3 id="story-scene-title">Dünya'dan Kaçış</h3><p id="story-scene-caption">İnsanlığın elindeki dünya yetiyordu; paylaşmayı seçemedi.</p></div>
+            <div id="story-scene-dots" class="story-scene-dots" aria-label="Hikâye sahneleri"></div>
+            <div class="story-controls"><button id="story-play-pause">❚❚ Duraklat</button><button id="story-next">Sonraki ▸</button><button id="story-read-now">Hikâyeyi Oku</button></div>
+          </section>
+          <article id="story-reading" class="story-reading hidden" tabindex="-1" aria-label="Hikâyenin yazılı özeti"></article>
+        </section>
+      </div>
+
+      <div id="settings-modal" class="choice-modal page-modal hidden" role="dialog" aria-modal="true" aria-label="Oyun ayarları">
+        <section class="choice-card settings-card">
+          <div class="settings-heading"><div><p class="eyebrow">KOMUTA ARAYÜZÜ</p><h2>Ayarlar</h2></div><button id="close-settings" class="campaign-close">Kapat · Esc</button></div>
+          <section class="settings-difficulty" aria-labelledby="settings-difficulty-title"><div><strong id="settings-difficulty-title">Yeni harekât zorluğu</strong><small>Gezegen seçerken bu mod önceden seçili gelir.</small></div><div id="settings-difficulty-options" class="difficulty-options" role="group" aria-label="Varsayılan zorluk modu"></div></section>
+          <label class="settings-range"><span>Görsel efekt yoğunluğu <strong id="settings-effects-value">100%</strong></span><input id="settings-effects" type="range" min="35" max="100" step="5" value="100" /></label>
+          <label class="settings-toggle"><input id="settings-reduced-motion" type="checkbox" /><span><strong>Düşük hareket</strong><small>Sinematik geçişleri ve yoğun animasyonları azaltır.</small></span></label>
+          <label class="settings-toggle"><input id="settings-captions" type="checkbox" checked /><span><strong>Altyazıları açık tut</strong><small>Hikâye sinematiğindeki anlatım metinlerini gösterir.</small></span></label>
+          <p class="settings-note">Bu tercihler bu cihazda saklanır. Bulut kaydındaki harekât verilerini değiştirmez.</p>
+        </section>
+      </div>
+
+      <div id="campaign-modal" class="choice-modal page-modal hidden" role="dialog" aria-modal="true" aria-label="Galaktik Savunma Harekâtı">
+        <div class="choice-card campaign-card">
+          <div class="campaign-heading">
+            <div><p class="eyebrow">GALAKTİK CUMHURİYET // SAVUNMA AĞI</p><h2>Galaktik Savunma Harekâtı</h2></div>
+            <button id="close-campaign" class="campaign-close">Kapat · Esc</button>
+          </div>
+          <p id="campaign-summary" class="campaign-summary">Sarm harekâtı hazırlanıyor.</p>
+          <section id="campaign-map" class="campaign-map" aria-label="Gezegenler arası harekât ilerlemesi"></section>
+          <section class="sarm-campaign-panel">
+            <div><p class="eyebrow">SARM HAREKÂT PLANI</p><h3 id="campaign-act-title">İlk Temas</h3><p id="campaign-act-copy">İlk dalga için savunma hattını kur.</p></div>
+            <div id="campaign-wave-track" class="campaign-wave-track" aria-label="Sarm dalga ilerlemesi"></div>
+          </section>
+        </div>
+      </div>
+
+      <div id="difficulty-modal" class="choice-modal page-modal hidden" role="dialog" aria-modal="true" aria-labelledby="difficulty-title">
+        <section class="choice-card difficulty-dialog-card">
+          <div class="campaign-heading"><div><p class="eyebrow">YENİ HAREKÂT</p><h2 id="difficulty-title">Zorluk seviyeni seç</h2></div><button id="close-difficulty" class="campaign-close">Vazgeç · Esc</button></div>
+          <p id="difficulty-subtitle" class="difficulty-subtitle">Bu gezegende hangi zorlukta savunma yapacaksın?</p>
+          <div id="difficulty-options" class="difficulty-options" role="group" aria-label="Bu gezegen için zorluk modu"></div>
+          <p id="difficulty-note" class="difficulty-note">Seçimin bu gezegendeki harekâtı belirler.</p>
+          <button id="confirm-difficulty" class="difficulty-start-button" type="button">Harekâtı Başlat</button>
+        </section>
+      </div>
+
+      <div id="tower-build-modal" class="choice-modal page-modal hidden" role="dialog" aria-modal="true">
+        <div class="choice-card tower-briefing">
+          <p class="eyebrow">SAVUNMA KULESİ BRİFİNGİ</p>
+          <h2 id="tower-briefing-title">Kule</h2>
+          <p id="tower-briefing-copy">Bilgi yükleniyor.</p>
+          <div class="choice-actions">
+            <button id="confirm-tower-build"><strong>Konum Seçimine Geç</strong><small>Haritada uygun altıgene tıklayarak kur.</small></button>
+            <button id="cancel-tower-build"><strong>Vazgeç</strong><small>Kurulum yapılmaz.</small></button>
+          </div>
+        </div>
+      </div>
+
+      <div id="tower-tooltip" class="tower-tooltip hidden" aria-hidden="true"></div>
+
+      <footer>
+        Sarm harekâtı: 18 temel dalga, boyutsal geçitten sonra sonsuz savunma ve Mira Saren yetenekleri.
+      </footer>
+    </main>
+    <script>
+      window.SARM_DEMO = new URLSearchParams(location.search).get("demo") === "3d";
+      if (window.SARM_DEMO) document.body.classList.add("sarm-demo");
+    </script>
+    <script src="data.js"></script>
+    <script src="save.js"></script>
+    <script>
+      if (!window.SARM_DEMO) document.write('<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"><' + '/script>');
+    </script>
+    <script src="cloud-config.js"></script>
+    <dialog id="password-dialog" style="background:#102837;color:white;border:1px solid #58dfd3;border-radius:14px">
+      <form id="password-change">
+        <h2>Yeni şifre belirle</h2>
+        <input type="password" required minlength="8" autocomplete="new-password" placeholder="En az 8 karakter" aria-label="Yeni şifre">
+        <button type="submit">Şifreyi kaydet</button>
+        <p role="status"></p>
+      </form>
+    </dialog>
+    <script src="cloud.js"></script>
+    <script src="simulation.js"></script>
+    <script src="presentation.js"></script>
+    <script src="structure-art.js"></script>
+    <script src="structure-icons.js"></script>
+    <script src="enemy-art.js"></script>
+    <script src="renderer-2d.js"></script>
+    <script src="game.js"></script>
+    <script src="renderer-3d.js"></script>
+    <script src="sarm-demo.js"></script>
+  </body>
+</html>
