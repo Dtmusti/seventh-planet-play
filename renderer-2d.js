@@ -153,6 +153,12 @@ function drawTerrainSignals() {
   });
 }
 function drawCity() {
+  ctx.save();
+  const phase = (performance.now() - cityImpact.start) / 340;
+  if (phase < 1 && !appSettings.reducedMotion) {
+    const amplitude = cityImpact.strength * (1 - phase) ** 2;
+    ctx.translate(amplitude * Math.cos(phase * 26), -0.65 * amplitude * Math.cos(phase * 39));
+  }
   const c = cellMap.get("0,0");
   ctx.save(); ctx.translate(c.x,c.y); ctx.strokeStyle="#98efff"; ctx.fillStyle="rgba(100,227,255,.17)"; ctx.lineWidth=2.5; ctx.beginPath(); ctx.arc(0,0,300,0,Math.PI*2); ctx.fill(); ctx.stroke();
   ctx.fillStyle="#a7f4ff"; ctx.fillRect(-12,-82,24,96); ctx.fillStyle="#4fc9f7"; ctx.fillRect(-5,-113,10,34);
@@ -184,6 +190,7 @@ function drawCity() {
     ctx.globalAlpha = .92; ctx.fillStyle = "#eefcff"; ctx.font = "800 8px system-ui"; ctx.fillText(`S${tier}`, 0, radius + 11);
     ctx.restore();
   });
+  ctx.restore();
   const cityLabel = (PLANET.cityName || PLANET.name).toLocaleUpperCase("tr-TR");
   ctx.fillStyle = "#b9f7ff"; ctx.font = "bold 13px system-ui"; ctx.textAlign = "center"; ctx.fillText(`${cityLabel} · ${cityKeys.size} HÜCRE`, c.x, c.y + 287);
 }

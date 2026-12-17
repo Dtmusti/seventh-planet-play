@@ -1,3 +1,5 @@
+const cityImpact = { start: -Infinity, strength: 0 };
+
 // Battlefield rules and simulation. Rendering never advances this module.
 // Coordinates are logical positions on the hex plane; elevation/bobbing is visual.
 
@@ -547,8 +549,15 @@ function update(dt, now) {
       if(e.progress<e.route.length-1) leaders.push(e);
       if (e.progress >= e.route.length - 1) {
         const index = state.enemies.indexOf(e); if (index >= 0) state.enemies.splice(index, 1);
+        const healthBeforeImpact = state.health;
         if (e.boss) state.health = state.health <= 1 ? 0 : 1;
         else state.health = Math.max(0, state.health - Math.max(1, Math.ceil(e.cityDamage * (1 - Math.min(.75, bannerModifier("cityArmor"))))));
+        if (state.health < healthBeforeImpact && !appSettings.reducedMotion) {
+          const now = performance.now();
+          const remaining = Math.max(0, 1 - (now - cityImpact.start) / 340);
+          cityImpact.strength = Math.max(cityImpact.strength * remaining ** 2, e.boss ? 14 : 8);
+          cityImpact.start = now;
+        }
         setBanner(e.boss ? `${e.name} kubbeye ulaştı. Şehir son savunma durumunda!` : `${e.name} kubbe sınırını geçti.`);
       }
     });
