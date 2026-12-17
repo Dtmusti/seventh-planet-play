@@ -119,22 +119,9 @@ function getPointAlongPath(progress) {
   return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
 }
 
-// Use actual route lengths so corners, shared lanes and speed changes do not cause overtaking.
-const roadLengths = new WeakMap();
-function distanceToCity(e) {
-  const route=e.route;
-  let lengths=roadLengths.get(route);
-  if(!lengths){
-    lengths=Array(route.length).fill(0);
-    for(let i=route.length-2;i>=0;i--) lengths[i]=lengths[i+1]+distance(route[i],route[i+1]);
-    roadLengths.set(route,lengths);
-  }
-  const i=Math.min(route.length-1,Math.floor(e.progress));
-  return lengths[i]-(e.progress-i)*(lengths[i]-(lengths[i+1]??0));
-}
-function convoyGap(front,back) {
-  // Edge-to-edge free space equals the leading creature's body length.
-  return 3*(front.radius||12)+(back.radius||12);
+// Only used to place a summoned unit behind its caller, never as a movement limit.
+function summonOffset(front,back) {
+  return (3*(front.radius||12)+(back.radius||12))/65;
 }
 function staggerShields(spawns) {
   // Randomly select distinct gaps between ordinary units. Keep bosses at the end.
@@ -159,60 +146,23 @@ function staggerShields(spawns) {
   plan.push(...bosses);
   plan.forEach((s,i)=>{s.at=times[i];spawns[i]=s;});
 }
-function advanceConvoy(e,step,leaders) {
-  let next=Math.min(e.route.length-1,e.progress+step);
-  const here=distanceToCity(e);
-  for(const front of leaders){
-    if(front.dead || front.hp<=0 || front.blockedByGuard || !!front.air!==!!e.air)continue;
-    const gap=convoyGap(front,e);
-    const sameLane=front.routeId===e.routeId;
-    const apart=distance(e,front);
-    if(!sameLane && apart>gap+step*100)continue;
-    // Match the leader's pace instead of alternating between a full step and a stop.
-    if(sameLane){
-      const room=here-distanceToCity(front)-gap;
-      const segment=Math.floor(e.progress);
-      const length=distance(e.route[segment],e.route[segment+1]||e.route[segment])||80;
-      next=Math.min(next,e.progress+Math.max(0,room)/length);
-    }
-    if(apart>gap+step*100)continue;
-    const point=getPointAlongPath(next,e.route);
-    if(distance(point,front)>=gap)continue;
-    if(apart<gap){
-      if(distance(point,front)>apart)continue;
-      return;
-    }
-    let low=e.progress,high=next;
-    for(let i=0;i<12;i++){
-      const mid=(low+high)/2;
-      if(distance(getPointAlongPath(mid,e.route),front)<gap)high=mid;
-      else low=mid;
-    }
-    next=low;
-  }
-  e.progress=next;
+// A route is a path, not an occupancy grid. Crossings and shared segments
+// must never throttle another unit, including when the leading unit is frozen.
+function advanceAlongRoute(enemy,dt) {
+  if(enemy.blockedByGuard || enemy.freeze>0)return;
+  const slow=enemy.slow>0 ? (enemy.slowFactor || .42) : 1;
+  const rally=enemy.rally>0 ? 5 : 1;
+  enemy.progress=Math.min(enemy.route.length-1,enemy.progress+enemy.speed*dt*slow*rally/80);
 }
-function releaseConvoy(now) {
-  // A blocked entry affects only its lane. Never discard a waiting unit.
-  const busy=new Set(), waiting=[];
-  // Store the last release on the pending queue so mid-wave saves retain it.
-  let afterShield=state.spawns.length ? !!state.spawns[0].afterShield : !!state.lastSpawnShield;
-  let regularLeft=state.spawns.reduce((n,s)=>n+(!ENEMIES[s.type].shieldCarrier?1:0),0);
-  for(const s of state.spawns){
-    const carrier=ENEMIES[s.type].shieldCarrier;
-    if(s.at>now || busy.has(s.routeId) || (afterShield && carrier && regularLeft>0)){waiting.push(s);continue;}
-    const result=spawnEnemy(s.type,s.routeId);
-    if(result==="waiting"){
-      waiting.push(s);
-      busy.add(s.routeId);
-    }else{
-      if(!carrier)regularLeft--;
-      if(result===true)afterShield=!!carrier;
-    }
+function releaseScheduledEnemies(now) {
+  // staggerShields sets the order once, before the wave. Never postpone a due slot.
+  const pending=[];
+  for(const spawn of state.spawns){
+    if(spawn.at>now){pending.push(spawn);continue;}
+    if(spawnEnemy(spawn.type,spawn.routeId))state.lastSpawnShield=!!ENEMIES[spawn.type].shieldCarrier;
   }
-  if(waiting.length)waiting[0].afterShield=afterShield;
-  state.spawns=waiting;
-  state.lastSpawnShield=afterShield;
+  if(pending.length)pending[0].afterShield=state.lastSpawnShield;
+  state.spawns=pending;
 }
 function spawnEnemy(type, requestedRouteId = null, spawnContext = null) {
   const data = ENEMIES[type];
@@ -225,9 +175,6 @@ function spawnEnemy(type, requestedRouteId = null, spawnContext = null) {
     setBanner("Geçerli bir saldırı hattı bulunamadı; düşman doğumu güvenle atlandı.");
     return false;
   }
-  const entry = getPointAlongPath(spawnContext?.progress||0,route);
-  if(state.enemies.some(front=>!front.dead && front.hp>0 && !front.blockedByGuard && !!front.air===!!data.air && distance(entry,front)<convoyGap(front,data)+3))
-    return spawnContext?.summoned ? false : "waiting";
   const portalEmpowered = typeof spawnContext?.portalEmpowered === "boolean" ? spawnContext.portalEmpowered : Boolean(route?.[0] && gateKeys.has(key(route[0].q, route[0].r)));
   const portalMultiplier = portalEmpowered ? 2 : 1;
   const waveNumber = state.wave + 1;
@@ -634,13 +581,13 @@ function update(dt, now) {
     const enemyCount = state.enemies.length;
     state.enemies = state.enemies.filter(repairEnemyRuntimeState);
     if (state.enemies.length !== enemyCount) setBanner("Geçersiz düşman durumu temizlendi; dalga akışı kurtarıldı.");
-    releaseConvoy(now-state.waveStartedAt);
+    if(state.spawns.length)state.lastSpawnShield=!!state.spawns[0].afterShield;
+    releaseScheduledEnemies(now-state.waveStartedAt);
     state.shieldCarriers = state.enemies.filter(enemy => enemy.shieldCarrier && enemy.shieldHp > 0 && !enemy.dead);
     state.activeOutposts = RESOURCE_CENTERS.filter(center => center.type === "outpost" && centerLevel(center) > 0);
     updateGuardUnits(dt);
     const threatProfile = enemyThreatProfile();
-    const leaders=[];
-    state.enemies.slice().sort((a,b)=>distanceToCity(a)-distanceToCity(b)).forEach(e => {
+    state.enemies.slice().forEach(e => {
       if (e.hp <= 0) { killEnemy(e); return; }
       applyEnemyThreatScaling(e, threatProfile);
       if (outpostAffectsEnemy(e)) { e.poison = 5; e.bleed = 5; e.outpostToxin = 5; }
@@ -656,8 +603,10 @@ function update(dt, now) {
         if (e.summonCooldown <= 0 && e.summonedCount < e.summonLimit) {
           const summonProfile = riftSummonProfile();
           const summonedType = Math.random() < summonProfile.rareChance ? summonProfile.rare : summonProfile.regular;
-          const type=state.lastSpawnShield && ENEMIES[summonedType]?.shieldCarrier ? summonProfile.regular : summonedType;
-          if (type && spawnEnemy(type, e.routeId, { route:e.route, routeId:e.routeId, progress:Math.max(0,e.progress-convoyGap(e,ENEMIES[type])/65), portalEmpowered:e.portalEmpowered, summoned:true })) {
+          const next=state.spawns[0];
+          const besideShield=state.lastSpawnShield || (next && ENEMIES[next.type].shieldCarrier);
+          const type=besideShield && ENEMIES[summonedType]?.shieldCarrier ? summonProfile.regular : summonedType;
+          if (type && spawnEnemy(type, e.routeId, { route:e.route, routeId:e.routeId, progress:Math.max(0,e.progress-summonOffset(e,ENEMIES[type])), portalEmpowered:e.portalEmpowered, summoned:true })) {
             e.summonedCount++;
             state.lastSpawnShield=!!ENEMIES[type].shieldCarrier;
             if(state.spawns.length)state.spawns[0].afterShield=state.lastSpawnShield;
@@ -665,9 +614,8 @@ function update(dt, now) {
           e.summonCooldown = e.summonInterval;
         }
       }
-      if (!e.blockedByGuard && e.freeze <= 0) advanceConvoy(e,(e.speed * dt * (e.slow > 0 ? (e.slowFactor || .42) : 1) * (e.rally > 0 ? 5 : 1)) / 80,leaders);
+      advanceAlongRoute(e,dt);
       const p = getPointAlongPath(e.progress, e.route); e.x = p.x; e.y = p.y;
-      if(e.progress<e.route.length-1) leaders.push(e);
       if (e.progress >= e.route.length - 1) {
         const index = state.enemies.indexOf(e); if (index >= 0) state.enemies.splice(index, 1);
         const healthBeforeImpact = state.health;
