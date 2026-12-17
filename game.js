@@ -385,7 +385,7 @@ function getInfiniteWave(index) {
   return { title: `Sonsuz Dalga ${stage} - ${PLANET.name} Direnci`, desc: `Tehdit seviyesi ${stage}: dayanıklılık x${threatMultiplier.toLocaleString("tr-TR", { maximumFractionDigits: 2 })}; her tur bir öncekinden %25 daha sert.`, reward: [430 + growth * 45, 110 + growth * 10], groups, infiniteThreatMultiplier: threatMultiplier };
 }
 function getWave(index = state.wave) { return WAVES[index] || getInfiniteWave(index); }
-function buildEnemyPaths(routeCells = path, parentsByCell = routeParents, junctionKeys = routeJunctionKeys) {
+function buildEnemyPaths(routeCells = path, parentsByCell = routeParents, junctionKeys = routeJunctionKeys, portals = gateKeys) {
   const cellsByKey = new Map(routeCells.map(cell => [key(cell.q, cell.r), cell]));
   const neighbors = new Map([...cellsByKey.keys()].map(cellKey => [cellKey, new Set()]));
   const roots = new Set();
@@ -403,7 +403,7 @@ function buildEnemyPaths(routeCells = path, parentsByCell = routeParents, juncti
   }
   const leaves = routeCells.filter(cell => {
     const cellKey = key(cell.q, cell.r);
-    return gateKeys.has(cellKey) || (!childKeys.has(cellKey) && !junctionKeys.has(cellKey));
+    return portals.has(cellKey) || (!childKeys.has(cellKey) && !junctionKeys.has(cellKey));
   });
   const trace = (cell, visited = new Set()) => {
     const cellKey = key(cell.q, cell.r);
@@ -414,7 +414,7 @@ function buildEnemyPaths(routeCells = path, parentsByCell = routeParents, juncti
     // Bağlantılar iki yönlüdür: eski ana yol da yeni kestirmeye dönebilir.
     // Geçitler yalnız saldırı girişidir; başka geçitten transit geçilmez.
     return [...neighbors.get(cellKey)].flatMap(nextKey => {
-      if (gateKeys.has(nextKey)) return [];
+      if (portals.has(nextKey)) return [];
       return trace(cellsByKey.get(nextKey), nextVisited).map(route => [cell, ...route]);
     });
   };
@@ -1576,115 +1576,129 @@ function beginRouteChoice(limit, testMode = false) {
 // boş hücreyi doğrudan seçebilir. Yalnız gerçek yapraklar adaydır; böylece
 // bir iç hücreye yanlışlıkla yeni kol bağlanmaz. Mor önizlemedeki uçlar da
 // aday sayılır; iki ayrı hattı aynı seçim turunda dönüşümlü büyütmek mümkündür.
-function directRouteParentFor(cell) {
-  if (!cell) return null;
-  const directTip = state.routeTip;
-  if (directTip && areNeighbors(cell, directTip)) return { parent: directTip };
-  const directAnchor = state.routeAnchor;
-  if (directAnchor && areNeighbors(cell, directAnchor)) return { parent: directAnchor };
-
-  const pendingParentKeys = new Set(Object.values(state.routeSelectionParents).filter(Boolean));
-  const pendingTips = state.routeSelections.filter(selection => !pendingParentKeys.has(key(selection.q, selection.r)));
-  const committedChildKeys = new Set(Object.values(routeParents).flatMap(parent => Array.isArray(parent) ? parent : [parent]).filter(Boolean));
-  const committedTips = path.filter(routeCell => {
-    const routeKey = key(routeCell.q, routeCell.r);
-    return !committedChildKeys.has(routeKey) && !gateKeys.has(routeKey) && !routeJunctionKeys.has(routeKey);
-  });
-  const candidates = [...pendingTips, ...committedTips]
-    .filter(candidate => areNeighbors(cell, candidate))
-    .filter((candidate, index, all) => all.findIndex(other => sameCell(other, candidate)) === index);
-
-  if (candidates.length === 1) return { parent: candidates[0] };
-  return candidates.length > 1 ? { ambiguous: true } : null;
+function liveRouteEditor() {
+  return createRouteEditor({state, path, pathKeys, routeParents, routeJunctionKeys, gateKeys, cityKeys, cellMap, PLANET, ui,
+    setBanner, saveGame, refreshRoute, updateUI, showRouteChoiceUi, continuePreparation, countPaths: () => enemyPaths.length});
 }
+function tryRouteCell(cell) { return liveRouteEditor().tryRouteCell(cell); }
+function undoLatestPendingRouteCell(cell) { return liveRouteEditor().undoLatestPendingRouteCell(cell); }
+function finishRouteChoice() { return liveRouteEditor().finishRouteChoice(); }
 
-function tryRouteCell(cell) {
-  const cellKey = key(cell.q, cell.r);
-  if ((PLANET.route.initialRoutes || 1) > 1 && state.routeTip && key(state.routeTip.q, state.routeTip.r) === cellKey && state.routeSelections.some(selection => key(selection.q, selection.r) === cellKey)) {
-    return setBanner("Bu mor hücre zaten seçili. Devam etmek için komşu boş hücreyi veya başka bir açık yol ucuna komşu boş hücreyi seç.");
+// Aynı seçim ve onay kurallarını bağımsız eğitim haritasında da çalıştır.
+function createRouteEditor({state, path, pathKeys, routeParents, routeJunctionKeys, gateKeys, cityKeys, cellMap, PLANET, ui,
+  setBanner, saveGame, refreshRoute, updateUI, showRouteChoiceUi, continuePreparation, countPaths}) {
+  const connect = (child, parent, parents = routeParents) => addRouteParent(child, parent, parents);
+  function directRouteParentFor(cell) {
+    if (!cell) return null;
+    const directTip = state.routeTip;
+    if (directTip && areNeighbors(cell, directTip)) return { parent: directTip };
+    const directAnchor = state.routeAnchor;
+    if (directAnchor && areNeighbors(cell, directAnchor)) return { parent: directAnchor };
+
+    const pendingParentKeys = new Set(Object.values(state.routeSelectionParents).filter(Boolean));
+    const pendingTips = state.routeSelections.filter(selection => !pendingParentKeys.has(key(selection.q, selection.r)));
+    const committedChildKeys = new Set(Object.values(routeParents).flatMap(parent => Array.isArray(parent) ? parent : [parent]).filter(Boolean));
+    const committedTips = path.filter(routeCell => {
+      const routeKey = key(routeCell.q, routeCell.r);
+      return !committedChildKeys.has(routeKey) && !gateKeys.has(routeKey) && !routeJunctionKeys.has(routeKey);
+    });
+    const candidates = [...pendingTips, ...committedTips]
+      .filter(candidate => areNeighbors(cell, candidate))
+      .filter((candidate, index, all) => all.findIndex(other => sameCell(other, candidate)) === index);
+
+    if (candidates.length === 1) return { parent: candidates[0] };
+    return candidates.length > 1 ? { ambiguous: true } : null;
   }
-  const isExistingRouteCell = pathKeys.has(cellKey);
-  const directParent = isExistingRouteCell ? null : directRouteParentFor(cell);
-  if (directParent?.ambiguous) return setBanner("Bu boş hücre birden fazla açık rota ucuna komşu. Yanlış dal açmamak için rota ucunu tıklayarak hattı seç.");
-  const previous = directParent?.parent || state.routeTip || state.routeAnchor || path[path.length - 1];
-  if (pathKeys.has(cellKey)) {
-    if (gateKeys.has(cellKey)) {
-      const previousKey = key(previous.q, previous.r);
-      if (!areNeighbors(cell, previous)) return setBanner("Ortak geçide bağlanmak için geçidin kenar komşusu olan bir yol hücresinden ilerle.");
-      if (pathKeys.has(previousKey)) {
-        const result = addRouteParent(cellKey, previousKey);
-        if (result === "exists") return setBanner("Bu yol zaten aynı boyutsal geçitte sonlanıyor.");
-        if (result === "full") return setBanner("Bu boyutsal geçit en fazla dört yol ağzını taşıyabilir.");
-        refreshRoute(); setBanner("Yeni dal aynı boyutsal geçide bağlandı. Bu geçit artık birden fazla saldırı rotasının terminali."); updateUI(); return;
+
+  function tryRouteCell(cell) {
+    const cellKey = key(cell.q, cell.r);
+    if ((PLANET.route.initialRoutes || 1) > 1 && state.routeTip && key(state.routeTip.q, state.routeTip.r) === cellKey && state.routeSelections.some(selection => key(selection.q, selection.r) === cellKey)) {
+      return setBanner("Bu mor hücre zaten seçili. Devam etmek için komşu boş hücreyi veya başka bir açık yol ucuna komşu boş hücreyi seç.");
+    }
+    const isExistingRouteCell = pathKeys.has(cellKey);
+    const directParent = isExistingRouteCell ? null : directRouteParentFor(cell);
+    if (directParent?.ambiguous) return setBanner("Bu boş hücre birden fazla açık rota ucuna komşu. Yanlış dal açmamak için rota ucunu tıklayarak hattı seç.");
+    const previous = directParent?.parent || state.routeTip || state.routeAnchor || path[path.length - 1];
+    if (pathKeys.has(cellKey)) {
+      if (gateKeys.has(cellKey)) {
+        const previousKey = key(previous.q, previous.r);
+        if (!areNeighbors(cell, previous)) return setBanner("Ortak geçide bağlanmak için geçidin kenar komşusu olan bir yol hücresinden ilerle.");
+        if (pathKeys.has(previousKey)) {
+          const result = connect(cellKey, previousKey);
+          if (result === "exists") return setBanner("Bu yol zaten aynı boyutsal geçitte sonlanıyor.");
+          if (result === "full") return setBanner("Bu boyutsal geçit en fazla dört yol ağzını taşıyabilir.");
+          refreshRoute(); setBanner("Yeni dal aynı boyutsal geçide bağlandı. Bu geçit artık birden fazla saldırı rotasının terminali."); updateUI(); return;
+        }
+        const currentParents = routeParents[cellKey], parentCount = (Array.isArray(currentParents) ? currentParents : [currentParents]).filter(Boolean).length;
+        if (parentCount + state.routeSelectionGateLinks.filter(link => link.gateKey === cellKey).length >= 4) return setBanner("Bu boyutsal geçit en fazla dört yol ağzını taşıyabilir.");
+        state.routeSelectionGateLinks.push({ gateKey: cellKey, parentKey: previousKey }); setBanner("Geçit bağlantısı kaydedildi. Yolu Onayla ile dalı ve geçit bağını birlikte kur."); return;
       }
-      const currentParents = routeParents[cellKey], parentCount = (Array.isArray(currentParents) ? currentParents : [currentParents]).filter(Boolean).length;
-      if (parentCount + state.routeSelectionGateLinks.filter(link => link.gateKey === cellKey).length >= 4) return setBanner("Bu boyutsal geçit en fazla dört yol ağzını taşıyabilir.");
-      state.routeSelectionGateLinks.push({ gateKey: cellKey, parentKey: previousKey }); setBanner("Geçit bağlantısı kaydedildi. Yolu Onayla ile dalı ve geçit bağını birlikte kur."); return;
+      if (state.routeSelections.length && areNeighbors(cell, previous)) { state.routeSelectionJunctions.push({ childKey: key(previous.q, previous.r), parentKey: cellKey }); setBanner("Dört yönlü yol kavşağı kaydedildi. Düşmanlar bu noktada rastgele uygun hattı seçebilir."); return; }
+      if ((PLANET.route.initialRoutes || 1) > 1) {
+        state.routeAnchor = cell; state.routeTip = cell;
+        setBanner("Bu rota ucu etkin. Buradan yeni hücreler ekleyebilir veya başka bir mevcut rotaya tıklayarak geçit değiştirebilirsin.");
+        return;
+      }
+      state.routeAnchor = cell; state.routeTip = cell; state.routeSelections = []; state.routeSelectionParents = {}; state.routeSelectionJunctions = []; state.routeSelectionGateLinks = []; setBanner("Yeni dalın başlangıcı seçildi. Komşu bir boş hücreyle devam et."); return;
     }
-    if (state.routeSelections.length && areNeighbors(cell, previous)) { state.routeSelectionJunctions.push({ childKey: key(previous.q, previous.r), parentKey: cellKey }); setBanner("Dört yönlü yol kavşağı kaydedildi. Düşmanlar bu noktada rastgele uygun hattı seçebilir."); return; }
-    if ((PLANET.route.initialRoutes || 1) > 1) {
-      state.routeAnchor = cell; state.routeTip = cell;
-      setBanner("Bu rota ucu etkin. Buradan yeni hücreler ekleyebilir veya başka bir mevcut rotaya tıklayarak geçit değiştirebilirsin.");
-      return;
-    }
-    state.routeAnchor = cell; state.routeTip = cell; state.routeSelections = []; state.routeSelectionParents = {}; state.routeSelectionJunctions = []; state.routeSelectionGateLinks = []; setBanner("Yeni dalın başlangıcı seçildi. Komşu bir boş hücreyle devam et."); return;
+    if (gateKeys.has(key(previous.q, previous.r))) return setBanner("Boyutsal geçide ulaşıldı; bu yol burada tamamlanır. Başka bir yol hücresine tıklayarak yeni dal aç.");
+    if (state.routeLimit !== Infinity && state.routeSelections.length >= state.routeLimit) return setBanner(`Bu tur için en fazla ${state.routeLimit} yol hücresi seçebilirsin. Yolu Onayla ile devam et.`);
+    if (state.towers.some(tower => tower.cell === cellKey)) return setBanner("Bu hücrede bir savunma kulesi var. Rotayı buradan geçirmek için önce kuleyi geri dönüştür.");
+    if (!areNeighbors(cell, previous) || state.routeSelections.some(c => key(c.q, c.r) === cellKey) || cityKeys.has(cellKey) || cell.blocked || hexRadius(cell) < PLANET.map.cityRadius + 2) return setBanner("Yeni hücre önceki yol hücresinin kenar komşusu olmalı; şehirden en az iki altıgen uzakta kalmalı.");
+    state.routeSelections.push(cell); state.routeSelectionParents[cellKey] = key(previous.q, previous.r); state.routeTip = cell;
+    ui.routeCount.textContent = state.routeLimit === Infinity ? `${state.routeSelections.length} hücre seçildi` : `${state.routeSelections.length} / ${state.routeLimit} seçildi`;
   }
-  if (gateKeys.has(key(previous.q, previous.r))) return setBanner("Boyutsal geçide ulaşıldı; bu yol burada tamamlanır. Başka bir yol hücresine tıklayarak yeni dal aç.");
-  if (state.routeLimit !== Infinity && state.routeSelections.length >= state.routeLimit) return setBanner(`Bu tur için en fazla ${state.routeLimit} yol hücresi seçebilirsin. Yolu Onayla ile devam et.`);
-  if (state.towers.some(tower => tower.cell === cellKey)) return setBanner("Bu hücrede bir savunma kulesi var. Rotayı buradan geçirmek için önce kuleyi geri dönüştür.");
-  if (!areNeighbors(cell, previous) || state.routeSelections.some(c => key(c.q, c.r) === cellKey) || cityKeys.has(cellKey) || cell.blocked || hexRadius(cell) < PLANET.map.cityRadius + 2) return setBanner("Yeni hücre önceki yol hücresinin kenar komşusu olmalı; şehirden en az iki altıgen uzakta kalmalı.");
-  state.routeSelections.push(cell); state.routeSelectionParents[cellKey] = key(previous.q, previous.r); state.routeTip = cell;
-  ui.routeCount.textContent = state.routeLimit === Infinity ? `${state.routeSelections.length} hücre seçildi` : `${state.routeSelections.length} / ${state.routeLimit} seçildi`;
-}
-function undoLatestPendingRouteCell(cell) {
-  if (!state.routeChoicePending || !cell) return false;
-  const cellKey = key(cell.q, cell.r);
-  const latestGateLink = state.routeSelectionGateLinks.at(-1);
-  if (latestGateLink?.gateKey === cellKey) {
-    state.routeSelectionGateLinks.pop();
-    setBanner("Geçit bağlantısı geri alındı.");
+  function undoLatestPendingRouteCell(cell) {
+    if (!state.routeChoicePending || !cell) return false;
+    const cellKey = key(cell.q, cell.r);
+    const latestGateLink = state.routeSelectionGateLinks.at(-1);
+    if (latestGateLink?.gateKey === cellKey) {
+      state.routeSelectionGateLinks.pop();
+      setBanner("Geçit bağlantısı geri alındı.");
+      saveGame();
+      return true;
+    }
+    const latest = state.routeSelections.at(-1);
+    if (!latest) return false;
+    if (key(latest.q, latest.r) !== cellKey) {
+      setBanner("Yalnızca son eklenen mor yol hücresini sağ tıkla geri alabilirsin.");
+      return true;
+    }
+    const parentKey = state.routeSelectionParents[cellKey];
+    state.routeSelections.pop();
+    delete state.routeSelectionParents[cellKey];
+    state.routeSelectionJunctions = state.routeSelectionJunctions.filter(link => link.childKey !== cellKey && link.parentKey !== cellKey);
+    state.routeSelectionGateLinks = state.routeSelectionGateLinks.filter(link => link.parentKey !== cellKey);
+    state.routeTip = parentKey ? cellMap.get(parentKey) || null : state.routeAnchor;
+    ui.routeCount.textContent = state.routeLimit === Infinity ? `${state.routeSelections.length} hücre seçildi` : `${state.routeSelections.length} / ${state.routeLimit} seçildi`;
+    setBanner("Son mor yol hücresi geri alındı. Yeni komşu hücreyi seçerek devam edebilirsin.");
     saveGame();
     return true;
   }
-  const latest = state.routeSelections.at(-1);
-  if (!latest) return false;
-  if (key(latest.q, latest.r) !== cellKey) {
-    setBanner("Yalnızca son eklenen mor yol hücresini sağ tıkla geri alabilirsin.");
-    return true;
+  function finishRouteChoice() {
+    if (!state.routeChoicePending) return;
+    if (!state.routeSelections.length && !state.routeSelectionGateLinks.length) return setBanner("Devam etmek için en az bir yol hücresi seçmelisin.");
+    // Önizlemeyi ayrı bir ağda doğrula; reddedilen seçim asıl yolu ve kaydı değiştirmez.
+    const candidateCells = [...path, ...state.routeSelections];
+    const candidateParents = { ...cloneSaveData(routeParents), ...state.routeSelectionParents };
+    const candidateJunctions = new Set(routeJunctionKeys);
+    state.routeSelectionJunctions.forEach(link => {
+      connect(link.childKey, link.parentKey, candidateParents);
+      candidateJunctions.add(link.childKey); candidateJunctions.add(link.parentKey);
+    });
+    state.routeSelectionGateLinks.forEach(link => connect(link.gateKey, link.parentKey, candidateParents));
+    if (!buildEnemyPaths(candidateCells, candidateParents, candidateJunctions, gateKeys).length) {
+      setBanner("Yol onaylanamadı: en az bir geçerli saldırı hattı açık kalmalı. Son mor hücreyi sağ tıkla geri al veya yeni bir açık uç oluştur.");
+      showRouteChoiceUi(); updateUI(); return;
+    }
+    state.routeSelections.forEach(cell => { routeParents[key(cell.q, cell.r)] = state.routeSelectionParents[key(cell.q, cell.r)]; path.push(cell); });
+    state.routeSelectionJunctions.forEach(link => connect(link.childKey, link.parentKey));
+    state.routeSelectionJunctions.forEach(link => { routeJunctionKeys.add(link.childKey); routeJunctionKeys.add(link.parentKey); });
+    state.routeSelectionGateLinks.forEach(link => connect(link.gateKey, link.parentKey));
+    refreshRoute(); state.routeSelections = []; state.routeSelectionParents = {}; state.routeSelectionJunctions = []; state.routeSelectionGateLinks = []; state.routeAnchor = null; state.routeTip = null; state.routeChoicePending = false; ui.routeModal.classList.add("hidden"); ui.routeReminder.classList.add("hidden");
+    setBanner(`Savunma ağı onaylandı: ${path.length} yol hücresi, ${countPaths()} aktif saldırı hattı. Her hat sonraki dalgada kullanılacak.`); continuePreparation(); updateUI(); saveGame();
   }
-  const parentKey = state.routeSelectionParents[cellKey];
-  state.routeSelections.pop();
-  delete state.routeSelectionParents[cellKey];
-  state.routeSelectionJunctions = state.routeSelectionJunctions.filter(link => link.childKey !== cellKey && link.parentKey !== cellKey);
-  state.routeSelectionGateLinks = state.routeSelectionGateLinks.filter(link => link.parentKey !== cellKey);
-  state.routeTip = parentKey ? cellMap.get(parentKey) || null : state.routeAnchor;
-  ui.routeCount.textContent = state.routeLimit === Infinity ? `${state.routeSelections.length} hücre seçildi` : `${state.routeSelections.length} / ${state.routeLimit} seçildi`;
-  setBanner("Son mor yol hücresi geri alındı. Yeni komşu hücreyi seçerek devam edebilirsin.");
-  saveGame();
-  return true;
-}
-function finishRouteChoice() {
-  if (!state.routeChoicePending) return;
-  if (!state.routeSelections.length && !state.routeSelectionGateLinks.length) return setBanner("Devam etmek için en az bir yol hücresi seçmelisin.");
-  // Önizlemeyi ayrı bir ağda doğrula; reddedilen seçim asıl yolu ve kaydı değiştirmez.
-  const candidateCells = [...path, ...state.routeSelections];
-  const candidateParents = { ...cloneSaveData(routeParents), ...state.routeSelectionParents };
-  const candidateJunctions = new Set(routeJunctionKeys);
-  state.routeSelectionJunctions.forEach(link => {
-    addRouteParent(link.childKey, link.parentKey, candidateParents);
-    candidateJunctions.add(link.childKey); candidateJunctions.add(link.parentKey);
-  });
-  state.routeSelectionGateLinks.forEach(link => addRouteParent(link.gateKey, link.parentKey, candidateParents));
-  if (!buildEnemyPaths(candidateCells, candidateParents, candidateJunctions).length) {
-    setBanner("Yol onaylanamadı: en az bir geçerli saldırı hattı açık kalmalı. Son mor hücreyi sağ tıkla geri al veya yeni bir açık uç oluştur.");
-    showRouteChoiceUi(); updateUI(); return;
-  }
-  state.routeSelections.forEach(cell => { routeParents[key(cell.q, cell.r)] = state.routeSelectionParents[key(cell.q, cell.r)]; path.push(cell); });
-  state.routeSelectionJunctions.forEach(link => addRouteParent(link.childKey, link.parentKey));
-  state.routeSelectionJunctions.forEach(link => { routeJunctionKeys.add(link.childKey); routeJunctionKeys.add(link.parentKey); });
-  state.routeSelectionGateLinks.forEach(link => addRouteParent(link.gateKey, link.parentKey));
-  refreshRoute(); state.routeSelections = []; state.routeSelectionParents = {}; state.routeSelectionJunctions = []; state.routeSelectionGateLinks = []; state.routeAnchor = null; state.routeTip = null; state.routeChoicePending = false; ui.routeModal.classList.add("hidden"); ui.routeReminder.classList.add("hidden");
-  setBanner(`Savunma ağı onaylandı: ${path.length} yol hücresi, ${enemyPaths.length} aktif saldırı hattı. Her hat sonraki dalgada kullanılacak.`); continuePreparation(); updateUI(); saveGame();
+  return {tryRouteCell, undoLatestPendingRouteCell, finishRouteChoice};
 }
 
 function progressResearch() {
