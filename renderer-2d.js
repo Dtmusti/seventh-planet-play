@@ -435,7 +435,7 @@ function drawSarmCreature(enemy) {
     ossivar:["#aeb3a7","#d9cfb5","#413c40"],lumidrake:["#397dad","#a9e8ff","#21344b"]
   }[enemy.type]||[c,"#e4c27a","#29323a"];
   const body=colors[0], highlight=colors[1], dark=colors[2];
-  ctx.save();ctx.translate(enemy.x,enemyVisualY(enemy));ctx.rotate(aurexHeading(enemy));ctx.scale(enemyVisualScale(enemy),enemyVisualScale(enemy));ctx.translate(0,Math.sin(p*1.7)*r*.035);ctx.lineCap="round";ctx.lineJoin="round";
+  ctx.save();ctx.translate(enemy.x,enemyVisualY(enemy));ctx.rotate(aurexHeading(enemy)+flightBank(enemy));ctx.scale(enemyVisualScale(enemy),enemyVisualScale(enemy));ctx.translate(0,Math.sin(p*1.7)*r*.035);ctx.lineCap="round";ctx.lineJoin="round";
   if(enemy.type==="rollox"){
     // A low armoured roller: nested shell rings remain its main silhouette.
     ctx.save();ctx.rotate(attack*Math.PI*1.45);
@@ -571,7 +571,7 @@ function drawProceduralCreature(enemy) {
   const lunge=attack?Math.pow(Math.sin(Math.PI*attack),1+seed*3):0;
   ctx.save();ctx.translate(enemy.x,enemyVisualY(enemy));
   ctx.beginPath();ctx.arc(0,0,enemyRoadRadius(enemy),0,Math.PI*2);ctx.clip();
-  ctx.rotate(aurexHeading(enemy));ctx.scale(enemyVisualScale(enemy),enemyVisualScale(enemy));ctx.translate(lunge*r*(.08+seed*.13),sway*r*(.23+seed*.32));
+  ctx.rotate(aurexHeading(enemy)+flightBank(enemy));ctx.scale(enemyVisualScale(enemy),enemyVisualScale(enemy));ctx.translate(lunge*r*(.08+seed*.13),sway*r*(.23+seed*.32));
   ctx.rotate((seed-.5)*(.15*Math.sin(p)+lunge*.54));ctx.lineCap="round";ctx.lineJoin="round";
   const body=(x=-r*.08,y=0,rx=r*.68,ry=r*.34,rot=0)=>{ctx.fillStyle=base;ctx.strokeStyle=ink;ctx.lineWidth=r*.09;ctx.beginPath();ctx.ellipse(x,y,rx,ry,rot,0,Math.PI*2);ctx.fill();ctx.stroke()};
   const eye=(x=r*.72,y=-r*.12,size=.065)=>{ctx.fillStyle=ink;ctx.beginPath();ctx.ellipse(x,y,r*size*1.65,r*size,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#fff1ab";ctx.beginPath();ctx.arc(x+r*size*.25,y,r*size*.48,0,Math.PI*2);ctx.fill()};
@@ -714,6 +714,8 @@ function drawProceduralCreature(enemy) {
 }
 
 function drawEnemies() {
+  // Draw all ground projections before any creature so they never darken a neighbour.
+  for(const e of state.enemies)if(e.air && !e.dead)drawFlightShadow(e);
   state.enemies.forEach(e => {
     ctx.save(); ctx.translate(e.x, enemyVisualY(e));
     if (e.portalEmpowered) { ctx.shadowColor = "#dfff55"; ctx.shadowBlur = 20; }
@@ -1090,9 +1092,38 @@ function drawLootChests() {
     ctx.shadowBlur = 0; ctx.restore();
   });
 }
+// Altitude is a screen-space offset only. Path position and targeting stay on the ground.
+function flightPhase(enemy) {
+  const seed=creatureSeed(enemy);
+  return state.gameTime*(1.8+seed*.85)+(enemy.progress||0)*.72+seed*6.28;
+}
+function flightLift(enemy) {
+  if(appSettings.reducedMotion || enemy.freeze>0)return 0;
+  const phase=flightPhase(enemy);
+  return .78*Math.sin(phase)+.22*Math.sin(phase*1.73+.6);
+}
 function enemyVisualY(enemy) {
-  const bob = appSettings.reducedMotion ? 0 : Math.sin(state.gameTime * 6 + enemy.progress) * 2.5;
-  return enemy.y + (enemy.air ? bob - 2.5 : 0);
+  if(!enemy.air)return enemy.y;
+  return enemy.y-Math.min(15,9+enemyVisualRadius(enemy)*.32)-flightLift(enemy)*3.6;
+}
+function flightBank(enemy) {
+  if(!enemy.air || appSettings.reducedMotion || enemy.freeze>0)return 0;
+  return .065*Math.cos(flightPhase(enemy));
+}
+function drawFlightShadow(enemy) {
+  const lift=flightLift(enemy);
+  const width=Math.min(enemyRoadRadius(enemy)*.86,enemyVisualRadius(enemy)*1.46);
+  ctx.save();
+  ctx.translate(enemy.x,enemy.y+size*.14);
+  ctx.scale(width*(1+.09*lift),width*.39);
+  ctx.globalAlpha*=.68-.14*lift;
+  const shade=ctx.createRadialGradient(0,0,0,0,0,1);
+  shade.addColorStop(0,"#040913");
+  shade.addColorStop(.45,"rgba(4,9,19,.74)");
+  shade.addColorStop(1,"rgba(4,9,19,0)");
+  ctx.fillStyle=shade;
+  ctx.fillRect(-1,-1,2,2);
+  ctx.restore();
 }
 function renderCanvas2D() {
   drawBackground(); ctx.save(); ctx.translate(canvas.width / 2, canvas.height / 2); ctx.scale(state.zoom, state.zoom); ctx.translate(-canvas.width / 2 + state.camera.x, -canvas.height / 2 + state.camera.y);
