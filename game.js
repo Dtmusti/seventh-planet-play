@@ -1773,7 +1773,7 @@ function chooseReward(perk) {
 }
 
 function canBuildTowerAt(cell) {
-  return Boolean(cell) && !pathKeys.has(key(cell.q, cell.r)) && !gateKeys.has(key(cell.q, cell.r)) && !cityKeys.has(key(cell.q, cell.r)) && !cell.blocked && !state.towers.some(t => t.cell === key(cell.q, cell.r));
+  return Boolean(cell) && !state.routeSelections.some(p => p.q === cell.q && p.r === cell.r) && !pathKeys.has(key(cell.q, cell.r)) && !gateKeys.has(key(cell.q, cell.r)) && !cityKeys.has(key(cell.q, cell.r)) && !cell.blocked && !state.towers.some(t => t.cell === key(cell.q, cell.r));
 }
 function canPlaceCityBuildingAt(cell) { return Boolean(cell) && cityKeys.has(key(cell.q, cell.r)) && !Object.values(state.buildingCells).includes(key(cell.q, cell.r)); }
 function addLavaVisual(point, duration, cellCount = 3, visualLevel = 1, shot=null) {
@@ -1966,6 +1966,11 @@ ui.topHomeButton.onclick=goToMainMenu;
 ui.closeDifficulty.onclick=closeDifficultySelection;
 ui.confirmDifficulty.onclick=confirmDifficultySelection;
 ui.pauseMenuResume.onclick=closePauseMenu;
+document.getElementById("pause-plan").onclick=()=>{
+  ui.pauseMenuModal.classList.add("hidden");
+  setBanner(state.active ? "Planlama · Savaş durdu. Devam etmek için Space." : "Planlama · Haritada inşa ve yükseltme yapabilirsin.");
+  updateUI();
+};
 ui.pauseMenuHome.onclick=()=>{ closePauseMenu(); goToMainMenu(); };
 ui.pauseMenuSettings.onclick=openSettings;
 ui.pauseMenuExit.onclick=requestPrototypeExit;
@@ -2171,8 +2176,8 @@ function stopSweep(){
   sweep.held=false;sweep.quote=null;sweep.pressed=null;sweep.seen.clear();upgradeBadge.hidden=true;
 }
 function sweepAllowed(){
-  return !state.gameOver&&state.health>0&&!(window.SARM_DEMO&&state.completed)&&!state.armedAbility&&!state.selectedBuilding&&!state.selectedTower&&
-    !state.pendingTower&&!state.routeChoicePending&&!document.querySelector('.choice-modal:not(.hidden)')&&ui.depotPanel.classList.contains("hidden");
+  return !state.gameOver&&state.health>0&&!(window.SARM_DEMO&&state.completed)&&
+    !document.querySelector('.choice-modal:not(.hidden)');
 }
 function sweepUpgrade(maximum=false,confirm=null){
   if(!sweepAllowed()){stopSweep();return;}
@@ -2247,7 +2252,9 @@ document.addEventListener("keydown", event => {
   if(keyName==="shift"&&sweep.held&&!event.repeat)sweepUpgrade(true);
   if(keyName==="u"&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
     if(event.repeat||!sweepAllowed()||target?.isContentEditable)return;
-    event.preventDefault();sweep.held=true;sweepUpgrade(event.shiftKey);return;
+    event.preventDefault();
+    if(state.selectedTower || state.selectedBuilding || state.armedAbility || state.pendingCenter || !ui.depotPanel.classList.contains("hidden")) cancelSelection();
+    sweep.held=true;sweepUpgrade(event.shiftKey);return;
   }
   if (event.key === "Escape") {
     if(sweep.held||!upgradeBadge.hidden){stopSweep();return;}
