@@ -1033,15 +1033,84 @@ function drawEmbers(e){
   ctx.restore();
 }
 
-function drawFlameBreathProjectile(projectile) {
-  const target = projectile.target;
-  if (!projectile.resolved && !state.enemies.includes(target)) return;
-  const level = projectile.level || 1, dx = target.x - projectile.x, dy = enemyVisualY(target) - projectile.y, length = Math.hypot(dx, dy) || 1, phase = 1 - Math.max(0, projectile.life / (projectile.duration || .16));
-  const reach = Math.max(0,length-enemyVisualRadius(target)) * phase, angle = Math.atan2(dy, dx), fade = .75 + .25 * phase, widthScale = 1 + (level - 1) * .22;
-  ctx.save(); ctx.translate(projectile.x, projectile.y); ctx.rotate(angle); ctx.globalAlpha = fade * .32; ctx.fillStyle = "#ff5b34"; ctx.shadowColor = "#ff6e3e"; ctx.shadowBlur = 13;
-  ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(reach * .48, -Math.max(14, length * .14) * widthScale, reach, 0); ctx.quadraticCurveTo(reach * .48, Math.max(14, length * .14) * widthScale, 0, 0); ctx.fill();
-  ctx.globalAlpha = fade * .62; ctx.fillStyle = "#ffd36b"; ctx.shadowBlur = 6;
-  ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(reach * .52, -Math.max(7, length * .065) * widthScale, reach * .88, 0); ctx.quadraticCurveTo(reach * .52, Math.max(7, length * .065) * widthScale, 0, 0); ctx.fill();
+// Outer flame, fuel plume, hot gas, core and stray sparks, from cool to hot tiers.
+const dragonFire = [
+  ["#c81916","#ff5314","#ffbb26","#fff7bc","#c7f465"],
+  ["#293bea","#137cff","#33dcff","#eaffff","#aabaff"],
+  ["#6516cc","#a542ff","#e49bff","#ffffff","#8eeaff"]
+];
+function drawFlameBreathProjectile(p) {
+  const target=p.target;
+  if(!p.resolved && !state.enemies.includes(target))return;
+  const level=p.level||1, colors=dragonFire[level-1], quiet=appSettings.reducedMotion;
+  const dx=target.x-p.x, dy=enemyVisualY(target)-p.y;
+  const distanceToEdge=Math.max(0,Math.hypot(dx,dy)-enemyVisualRadius(target));
+  const phase=Math.max(0,Math.min(1,1-p.life/p.duration));
+  const nozzle=Math.min(size*.31,distanceToEdge*.25);
+  const reach=(distanceToEdge-nozzle)*phase;
+  if(reach<.01)return;
+  const clock=quiet?0:state.gameTime*32+p.x*.17+p.y*.09;
+  const spread=Math.min(25+level*4,reach*(.16+level*.022));
+  ctx.save();ctx.translate(p.x,p.y);ctx.rotate(Math.atan2(dy,dx));ctx.translate(nozzle,0);
+  // Keep every burning fragment behind the advancing front, including at short range.
+  ctx.beginPath();ctx.rect(-3,-80,reach+3,160);ctx.clip();
+  const bend=u=>spread*u*(1-u)*(.7*Math.sin(u*11-clock)+.38*Math.sin(u*23-clock*1.6));
+  const width=u=>2+spread*u*(1-.48*u);
+  const jet=ctx.createLinearGradient(0,0,reach,0);
+  jet.addColorStop(0,colors[3]);jet.addColorStop(.22,colors[2]);
+  jet.addColorStop(.7,colors[1]);jet.addColorStop(1,colors[0]);
+  ctx.shadowColor=colors[1];ctx.shadowBlur=quiet?0:10;
+  ctx.fillStyle=jet;ctx.globalAlpha=.89;
+  ctx.beginPath();
+  for(const side of [1,-1])for(let i=0;i<=24;i++){
+    const u=side===1?i/24:1-i/24;
+    const ripple=1+.23*Math.sin(21*u-clock+side)+.12*Math.cos(39*u-clock*1.5+side);
+    ctx.lineTo(reach*u,bend(u)+side*width(u)*ripple*Math.min(1,(1-u)*8));
+  }
+  ctx.closePath();ctx.fill();ctx.shadowBlur=0;
+  // A narrow pressure jet breaks up into rolling lobes and tapered tongues.
+  for(let i=0;i<(quiet?8:20);i++){
+    const u=(i*.618034+clock*.053%1+1)%1;
+    const side=i%2?1:-1, radius=width(u)*(.47+.24*Math.sin(i*13+clock*.53));
+    const x=reach*u, y=bend(u)+side*width(u)*(.52+.34*Math.sin(i*7+clock*.6));
+    ctx.fillStyle=colors[i%3===0?0:1];ctx.globalAlpha=.55;
+    ctx.beginPath();ctx.ellipse(x,y,radius*1.5,radius,side*.3,0,Math.PI*2);ctx.fill();
+    const tip=Math.min(reach,x+radius*(1.9+.8*Math.cos(i+clock)));
+    ctx.fillStyle=colors[i%3===0?1:2];ctx.globalAlpha=.81;
+    ctx.beginPath();ctx.moveTo(x-radius,y);
+    ctx.quadraticCurveTo(x,y-side*radius,tip,y+side*radius*.65);
+    ctx.quadraticCurveTo(x,y+side*radius,x-radius,y);ctx.fill();
+  }
+  ctx.lineCap="round";
+  for(const layer of [2,3]){
+    ctx.strokeStyle=colors[layer];ctx.globalAlpha=.9;ctx.lineWidth=layer===2?5+level:2+level*.45;
+    ctx.beginPath();
+    for(let i=0;i<=16;i++){
+      const u=i/16*(layer===2?.93:.62+.09*Math.sin(clock));
+      ctx.lineTo(reach*u,bend(u)+u*2*Math.sin(24*u-clock));
+    }
+    ctx.stroke();
+  }
+  if(!quiet)for(let i=0;i<12;i++){
+    const u=(i*.38197+clock*.079%1+1)%1, side=i%2?1:-1;
+    const x=u*reach,y=bend(u)+side*width(u)*(1.15+.9*Math.sin(i*5)**2);
+    ctx.strokeStyle=colors[i%5===0?4:3];ctx.lineWidth=1.35;ctx.globalAlpha=.9*(1-u*.65);
+    ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+3+u*6,y+side*2);ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawFlameImpact(e){
+  const colors=dragonFire[(e.visualLevel||1)-1], age=1-e.life/e.duration;
+  ctx.save();ctx.translate(e.x,e.y);ctx.globalAlpha=.72*(1-age);
+  const radius=10+age*e.radius*.65;
+  const glow=ctx.createRadialGradient(0,0,0,0,0,radius);
+  glow.addColorStop(0,colors[3]);glow.addColorStop(.44,colors[2]);glow.addColorStop(1,colors[0]+"00");
+  ctx.fillStyle=glow;ctx.fillRect(-radius,-radius,2*radius,2*radius);
+  if(!appSettings.reducedMotion)for(let i=0;i<14;i++){
+    const a=i*2.4, r=radius*(.63+.55*Math.sin(i*7)**2);
+    ctx.fillStyle=colors[1+i%3];
+    ctx.fillRect(r*Math.cos(a),r*Math.sin(a)-age*17,2,3);
+  }
   ctx.restore();
 }
 const missileTracks=new WeakMap();
@@ -1080,7 +1149,7 @@ function drawProjectiles() {
     drawTierShot(p);
   });
   for(const e of state.effects)if(e.weapon==="artillery" && visibleImpact(e))drawEmbers(e);
-  state.effects.forEach(e => { if (e.kind === "lava" || !visibleImpact(e)) return; const life = e.duration || .34, intensity = e.visualLevel || 1; ctx.save(); ctx.globalAlpha = Math.min(1, e.life / life); ctx.strokeStyle = e.color; ctx.shadowColor = e.color; ctx.shadowBlur = 5 * intensity; ctx.lineWidth = 3 * (1 + (intensity - 1) * .3); ctx.beginPath(); ctx.arc(e.x, e.y-(e.airHit?12:0), e.radius * (1 - e.life / life * .25), 0, Math.PI * 2); ctx.stroke(); ctx.restore(); });
+  state.effects.forEach(e => { if (e.kind === "lava" || !visibleImpact(e)) return; if(e.weapon==="flame")return drawFlameImpact(e); const life = e.duration || .34, intensity = e.visualLevel || 1; ctx.save(); ctx.globalAlpha = Math.min(1, e.life / life); ctx.strokeStyle = e.color; ctx.shadowColor = e.color; ctx.shadowBlur = 5 * intensity; ctx.lineWidth = 3 * (1 + (intensity - 1) * .3); ctx.beginPath(); ctx.arc(e.x, e.y-(e.airHit?12:0), e.radius * (1 - e.life / life * .25), 0, Math.PI * 2); ctx.stroke(); ctx.restore(); });
 }
 function drawLootChests() {
   state.lootChests.forEach(chest => {
