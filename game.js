@@ -1805,14 +1805,18 @@ function screenToWorld(event) {
   return { x: (screenX - canvas.width / 2) / state.zoom + canvas.width / 2 - state.camera.x, y: (screenY - canvas.height / 2) / state.zoom + canvas.height / 2 - state.camera.y };
 }
 function beginMapDrag(event) {
-  if (event.button !== 0) return;
+  if (event.button !== 0 || event.isPrimary === false) return;
+  if (state.mapDrag) endMapDrag();
+  state.skipCanvasClickUntil = 0;
   sweep.pressed=sweep.held?sweep.quote:null;
   state.mapDrag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, cameraX: state.camera.x, cameraY: state.camera.y, moved: false };
-  canvas.setPointerCapture?.(event.pointerId);
+  try { canvas.setPointerCapture?.(event.pointerId); }
+  catch { /* Window listeners still handle release outside the canvas. */ }
 }
 function updateMapDrag(event) {
   const drag = state.mapDrag;
   if (!drag || drag.pointerId !== event.pointerId) return false;
+  if (!(event.buttons & 1)) { endMapDrag(event); return false; }
   const rect = canvas.getBoundingClientRect();
   const dx = (event.clientX - drag.startX) * canvas.width / rect.width;
   const dy = (event.clientY - drag.startY) * canvas.height / rect.height;
@@ -1829,9 +1833,18 @@ function updateMapDrag(event) {
 function endMapDrag(event) {
   const drag = state.mapDrag;
   if (!drag || (event && drag.pointerId !== event.pointerId)) return;
-  if (drag.moved) { state.skipCanvasClickUntil = performance.now() + 180; saveGame(); }
-  if (event && canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+  // Clear input first. Neither storage nor capture failures may leave a latched drag.
   state.mapDrag = null;
+  canvas.style.cursor = "grab";
+  if (drag.moved || event?.type !== "pointerup") sweep.pressed = null;
+  if (drag.moved) state.skipCanvasClickUntil = performance.now() + 180;
+  try {
+    if (canvas.hasPointerCapture?.(drag.pointerId)) canvas.releasePointerCapture(drag.pointerId);
+  } catch { /* Capture may already have been revoked by the browser. */ }
+  if (drag.moved) saveGame();
+}
+function releaseStaleDrag(event) {
+  if (state.mapDrag && !(event.buttons & 1)) endMapDrag();
 }
 function useShock(cell) {
   if (state.resonance < 1 || !state.active) return;
@@ -1887,8 +1900,15 @@ function cancelSelection() {
 }
 canvas.addEventListener("pointerdown", beginMapDrag);
 canvas.addEventListener("pointermove", updateMapDrag);
-canvas.addEventListener("pointerup", endMapDrag);
-canvas.addEventListener("pointercancel", endMapDrag);
+window.addEventListener("pointerup", endMapDrag, true);
+window.addEventListener("pointercancel", endMapDrag, true);
+canvas.addEventListener("lostpointercapture", endMapDrag);
+window.addEventListener("mouseup", releaseStaleDrag, true);
+window.addEventListener("mousemove", releaseStaleDrag, true);
+window.addEventListener("blur", () => endMapDrag());
+window.addEventListener("pagehide", () => endMapDrag());
+document.addEventListener("visibilitychange", () => { if (document.hidden) endMapDrag(); });
+canvas.addEventListener("dragstart", event => event.preventDefault());
 canvas.addEventListener("click", event=>{
   const pressed=sweep.pressed;
   sweep.pressed=null;
