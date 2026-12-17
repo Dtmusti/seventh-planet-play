@@ -720,6 +720,44 @@ function drawProceduralCreature(enemy) {
   ctx.restore();
 }
 
+// Per-creature phase stays out of saves and never consumes combat randomness.
+const healerPhases = new WeakMap();
+let healerSequence = 0;
+function drawHealingAura(enemy, radius) {
+  if (!enemy.healer || enemy.dead || enemy.hp <= 0) return;
+  if (!healerPhases.has(enemy)) healerPhases.set(enemy, (++healerSequence * .618034) % 1);
+  const quiet = appSettings.reducedMotion;
+  const time = state.gameTime / 2.4 + healerPhases.get(enemy);
+  const rise = radius * 6;
+  const scale = Math.max(4.5, Math.min(7, radius * .4));
+  ctx.save();
+  ctx.shadowColor = "#20ef78";
+  ctx.shadowBlur = 5;
+  for (let i = 0; i < (quiet ? 2 : 4); i++) {
+    const side = i % 2 ? 1 : -1;
+    const t = quiet ? .34 : (time + i * .25) % 1;
+    const drift = quiet ? 0 : Math.sin(t * 7 + i * 2.3) * .31 + Math.sin(t * 13 + i) * .09;
+    const x = radius * (side * (1.32 - .72 * t) + drift);
+    const y = -rise * t;
+    const r = scale * (quiet ? 1 : .74 + .36 * Math.sin(Math.PI * t));
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.globalAlpha = quiet ? .6 : .78 * Math.min(1,t/.16,(1-t)/.38);
+    ctx.fillStyle = i % 2 ? "#78ffa4" : "#41ff83";
+    ctx.beginPath();
+    if (i % 2) {
+      // Two arcs share their tips, leaving the crescent's opening transparent.
+      ctx.arc(0,0,r,Math.PI/3,5*Math.PI/3);
+      ctx.quadraticCurveTo(-1.18*r,0,.5*r,.8660254*r);
+    } else {
+      ctx.rect(-r,-r*.32,2*r,.64*r);
+      ctx.rect(-r*.32,-r,.64*r,2*r);
+    }
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+}
 function drawEnemies() {
   // Draw all ground projections before any creature so they never darken a neighbour.
   for(const e of state.enemies)if(e.air && !e.dead)drawFlightShadow(e);
@@ -748,6 +786,7 @@ function drawEnemies() {
       ctx.globalAlpha = 1;
     }
     const artRadius = enemyVisualRadius(e), roadRadius = enemyRoadRadius(e);
+    if (e.healer) drawHealingAura(e, artRadius);
     if ((e.freeze || 0) > 0 && !e.air) {
       const frost = Math.min(1, e.freeze / 4);
       ctx.save(); ctx.globalAlpha = .38 + frost * .34; ctx.fillStyle = "#a9f4ff"; ctx.shadowColor = "#86eaff"; ctx.shadowBlur = 9;
