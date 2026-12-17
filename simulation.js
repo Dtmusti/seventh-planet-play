@@ -423,7 +423,8 @@ function endTowerAttacks(){
 
 // The renderer and collision logic share the same flight clock.
 const contactsThisStep=[];
-const flightSeconds = { aegis:.64, artillery:.64, cannon:.64, sniper:.256, chain:.256, ice:.64, flame:.16, resonator:1.28 };
+const flameTimeScale = 2.5;
+const flightSeconds = { aegis:.64, artillery:.64, cannon:.64, sniper:.256, chain:.256, ice:.64, flame:.16 * flameTimeScale, resonator:1.28 };
 function fireTowers(dt) {
   const support = frontlineBonuses();
   state.towers.forEach(t => {
@@ -669,7 +670,8 @@ function update(dt, now) {
           if (p.expose) target.exposed = Math.max(target.exposed, p.expose);
           if (p.splash) state.enemies.slice().filter(e => e !== target && distance(e, target) < p.splash).forEach(e => damageEnemy(e, p.damage * .55, p.burn, p));
           if (p.chain) state.enemies.filter(e => e !== target).sort((a, b) => distance(a, target) - distance(b, target)).slice(0, p.chain).filter(e => distance(e, target) < 100).forEach(e => damageEnemy(e, p.damage * .62, p.burn, p));
-          addEffect({ x: target.x, y: target.y, weapon:p.towerType, airHit:!!target.air, radius: (p.splash || 18) * (1 + ((p.level || 1) - 1) * .18), life: .22 + (p.level || 1) * .025, duration: .22 + (p.level || 1) * .025, visualLevel: p.level || 1, color: p.color },p);
+          const impactLife = (.22 + (p.level || 1) * .025) * (p.towerType === "flame" ? flameTimeScale : 1);
+          addEffect({ x: target.x, y: target.y, weapon:p.towerType, airHit:!!target.air, radius: (p.splash || 18) * (1 + ((p.level || 1) - 1) * .18), life: impactLife, duration: impactLife, visualLevel: p.level || 1, color: p.color },p);
           if (p.lavaDuration) addLavaVisual(target, p.lavaDuration, p.lavaCells, p.level || 1,p);
         }
         p.resolved = true;

@@ -1049,7 +1049,7 @@ function drawFlameBreathProjectile(p) {
   const nozzle=Math.min(size*.31,distanceToEdge*.25);
   const reach=(distanceToEdge-nozzle)*phase;
   if(reach<.01)return;
-  const clock=quiet?0:state.gameTime*32+p.x*.17+p.y*.09;
+  const clock=quiet?0:state.gameTime*32/flameTimeScale+p.x*.17+p.y*.09;
   const spread=Math.min(25+level*4,reach*(.16+level*.022));
   ctx.save();ctx.translate(p.x,p.y);ctx.rotate(Math.atan2(dy,dx));ctx.translate(nozzle,0);
   // Keep every burning fragment behind the advancing front, including at short range.
