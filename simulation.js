@@ -351,20 +351,49 @@ function activeShieldCarrier(target) {
   const carriers = state.shieldCarriers.length ? state.shieldCarriers : state.enemies;
   return carriers.find(carrier => !carrier.dead && carrier.shieldCarrier && carrier.shieldHp > 0 && distance(carrier, target) <= carrier.shieldRadius);
 }
+// Keep only numeric counters and source IDs in saves, never live tower references.
+function newBattleStats(partial=false){
+  return {partial, serial:0, sources:{}, history:[]};
+}
+function towerSource(tower){
+  const book=state.battleStats ||= newBattleStats();
+  if(!tower.statId) tower.statId=++book.serial;
+  return tower.type+"#"+tower.statId;
+}
+function creditDamage(source,hp,shield,kill=false,broken=false){
+  if(!(hp>0 || shield>0))return;
+  const book=state.battleStats ||= newBattleStats();
+  const id=source?.statSource || source?.towerType || "hero";
+  const row=book.sources[id] ||= {hp:0,shield:0,kills:0,broken:0,waves:{}};
+  row.hp+=hp;row.shield+=shield;
+  if(kill)row.kills++;
+  if(broken)row.broken++;
+  const w=state.wave+1;
+  row.waves[w]=(row.waves[w]||0)+hp+shield;
+}
 function damageEnemy(enemy, amount, burn = 0, source = null) {
+  const aliveBefore=enemy.hp>0 && !enemy.dead;
   const carrier = activeShieldCarrier(enemy);
   if (carrier) {
     if (enemy === carrier && source?.bypassShield) amount *= .4;
     else if (enemy !== carrier && source?.bypassShield) { /* Helios Gama Dizisi koruyucu kalkanı görmezden gelir. */ }
     else {
       const shieldDamage = (source?.shieldDamage || amount) * (1 + .25 * (state.perks.allShield?.level || 0));
+      const before=carrier.shieldHp;
       carrier.shieldHp = Math.max(0, carrier.shieldHp - shieldDamage);
+      if(aliveBefore)creditDamage(source,0,before-carrier.shieldHp,false,carrier.shieldHp===0);
       carrier.hit = .12;
       if (carrier.shieldHp === 0) setBanner(`${carrier.name} enerji kalkanı parçalandı.`);
       return;
     }
   }
-  enemy.hp -= amount * (enemy.exposed > 0 ? 1.25 : 1); enemy.hit = .12; if (burn) enemy.burn = Math.max(enemy.burn, burn);
+  const before=enemy.hp;
+  enemy.hp -= amount * (enemy.exposed > 0 ? 1.25 : 1); enemy.hit = .12;
+  if(aliveBefore)creditDamage(source,before-Math.max(0,enemy.hp),0,enemy.hp<=0);
+  if(burn){
+    if(burn>=enemy.burn) enemy.burnSource=source?.statSource || source?.towerType || "hero";
+    enemy.burn=Math.max(enemy.burn,burn);
+  }
   if (enemy.hp <= 0) killEnemy(enemy);
 }
 function killEnemy(enemy) {
@@ -425,6 +454,20 @@ function endTowerAttacks(){
 const contactsThisStep=[];
 const flameTimeScale = 2.5;
 const flightSeconds = { aegis:.64, artillery:.64, cannon:.64, sniper:.256, chain:.256, ice:.64, flame:.16 * flameTimeScale, resonator:1.28 };
+function rangedProfile(t,stats,critical=false){
+    const type=TOWER_TYPES[t.type], perkLevel=state.perks[t.type]?.level||0;
+    const airDamageMultiplier = t.type === "aegis" && type.target === "air" ? (type.airDamageMultiplier || 5) : 1;
+    const damage = stats.damage * .85 * (1 + .2 * perkLevel) * (1 + .12 * (state.perks.allDamage?.level || 0)) * (state.buildings.lab ? 1.1 : 1) * (t.type === "sniper" && state.researches.sniperRounds ? 1.2 : 1) * (t.buff > 0 ? 1.35 : 1) * (critical ? 1.75 : 1) * airDamageMultiplier;
+    const rateBonus = Math.min(.70, .1 * (state.perks.allRate?.level || 0) + perkModifier("rate", t.type) + bannerModifier("towerRate") + gammaAuraRateBonus(t));
+    const cooldown = type.fixedInterval ? stats.rate : Math.max(.12, stats.rate * (1 - rateBonus) * (t.buff > 0 ? .68 : 1));
+    return {damage,cooldown};
+}
+function guardProfile(tower,stats){
+    const damage = Math.round(stats.damage * 1.15 * (1 + perkModifier("guardDamage", "outpost") + bannerModifier("guardDamage")));
+    const rateBonus = Math.min(.70, .1 * (state.perks.allRate?.level || 0) + perkModifier("rate", "outpost") + bannerModifier("towerRate") + gammaAuraRateBonus(tower));
+    const attackInterval = Math.max(.32, .78 * (1 - rateBonus) * (tower.buff > 0 ? .68 : 1));
+    return {damage,attackInterval};
+}
 function fireTowers(dt) {
   const support = frontlineBonuses();
   state.towers.forEach(t => {
@@ -438,12 +481,9 @@ function fireTowers(dt) {
     if (!candidates.length) return;
     const target = chooseTarget(candidates, t);
     const critical = Math.random() < support.crit + perkModifier("crit") + bannerModifier("crit");
-    const airDamageMultiplier = t.type === "aegis" && target.air ? (type.airDamageMultiplier || 5) : 1;
-    const damage = stats.damage * .85 * (1 + .2 * perkLevel) * (1 + .12 * (state.perks.allDamage?.level || 0)) * (state.buildings.lab ? 1.1 : 1) * (t.type === "sniper" && state.researches.sniperRounds ? 1.2 : 1) * (t.buff > 0 ? 1.35 : 1) * (critical ? 1.75 : 1) * airDamageMultiplier;
-    const rateBonus = Math.min(.70, .1 * (state.perks.allRate?.level || 0) + perkModifier("rate", t.type) + bannerModifier("towerRate") + gammaAuraRateBonus(t));
-    const cooldown = type.fixedInterval ? stats.rate : Math.max(.12, stats.rate * (1 - rateBonus) * (t.buff > 0 ? .68 : 1));
+    const {damage,cooldown}=rangedProfile(t,stats,critical);
     const duration = flightSeconds[t.type] || .16;
-    const projectile = { x: t.x, y: t.y, target, towerType: t.type, level: t.level, lavaDuration: t.type === "artillery" && t.level === 3 ? type.lavaVisualDuration : 0, lavaCells: type.lavaVisualCells, damage, shieldDamage: damage * (1 + (t.level - 1) * .35) * (1 + support.shield + perkModifier("shield", t.type) + bannerModifier("shield")), bypassShield: t.type === "gamma" || (t.level >= 3 && Math.random() < .25), splash: (type.splash || 0) * (t.type === "artillery" ? 1 + .2 * perkLevel : 1) * (1 + perkModifier("splash", t.type)), burn: (type.burn || (t.type === "artillery" ? 1.4 : 0)) * (1 + perkModifier("burn", t.type)), slow: (type.slow || 0) * (t.type === "ice" && state.researches.cryoLattice ? 1.45 : 1) * (1 + perkModifier("slow", t.type)), slowFactor: type.slowFactor || .42, freezeChance: type.freezeChance || 0, freezeDuration: type.freezeDuration || 0, chain: (type.chain || 0) + perkModifier("chain", t.type), expose: (type.expose || 0) * (1 + perkModifier("expose", t.type)), color: critical ? "#fff8a8" : type.color, resolved: false, life: duration, duration };
+    const projectile = { x: t.x, y: t.y, target, statSource:towerSource(t), towerType: t.type, level: t.level, lavaDuration: t.type === "artillery" && t.level === 3 ? type.lavaVisualDuration : 0, lavaCells: type.lavaVisualCells, damage, shieldDamage: damage * (1 + (t.level - 1) * .35) * (1 + support.shield + perkModifier("shield", t.type) + bannerModifier("shield")), bypassShield: t.type === "gamma" || (t.level >= 3 && Math.random() < .25), splash: (type.splash || 0) * (t.type === "artillery" ? 1 + .2 * perkLevel : 1) * (1 + perkModifier("splash", t.type)), burn: (type.burn || (t.type === "artillery" ? 1.4 : 0)) * (1 + perkModifier("burn", t.type)), slow: (type.slow || 0) * (t.type === "ice" && state.researches.cryoLattice ? 1.45 : 1) * (1 + perkModifier("slow", t.type)), slowFactor: type.slowFactor || .42, freezeChance: type.freezeChance || 0, freezeDuration: type.freezeDuration || 0, chain: (type.chain || 0) + perkModifier("chain", t.type), expose: (type.expose || 0) * (1 + perkModifier("expose", t.type)), color: critical ? "#fff8a8" : type.color, resolved: false, life: duration, duration };
     if (t.type === "ice") projectile.kind = "iceStorm";
     if (t.type === "flame") projectile.kind = "flameBreath";
     if (t.type === "gamma") {
@@ -536,9 +576,7 @@ function updateGuardUnits(dt) {
     const stats=towerStats(tower);
     if(!deployGuards(tower,stats)) return;
     const health = guardHealth(tower);
-    const damage = Math.round(stats.damage * 1.15 * (1 + perkModifier("guardDamage", "outpost") + bannerModifier("guardDamage")));
-    const rateBonus = Math.min(.70, .1 * (state.perks.allRate?.level || 0) + perkModifier("rate", "outpost") + bannerModifier("towerRate") + gammaAuraRateBonus(tower));
-    const attackInterval = Math.max(.32, .78 * (1 - rateBonus) * (tower.buff > 0 ? .68 : 1));
+    const {damage,attackInterval}=guardProfile(tower,stats);
     tower.guards.forEach(guard => {
       const oldMax = guard.maxHp || health;
       guard.maxHp = health;
@@ -556,7 +594,7 @@ function updateGuardUnits(dt) {
       guard.x=target.x-16*Math.cos(guard.heading);guard.y=target.y-16*Math.sin(guard.heading);
       guard.cooldown -= dt;
 
-      if (guard.cooldown <= 0) { damageEnemy(target, damage, 0, { shieldDamage: damage * 1.25 }); guard.strike = .16 + tower.level * .025; guard.cooldown = attackInterval; }
+      if (guard.cooldown <= 0) { damageEnemy(target, damage, 0, { statSource:towerSource(tower), shieldDamage: damage * 1.25 }); guard.strike = .16 + tower.level * .025; guard.cooldown = attackInterval; }
       if (!state.enemies.includes(target)) { guard.target = null; guard.hp = Math.min(guard.maxHp, guard.hp + guard.maxHp * .22 * dt); return; }
       if (target.boss) {
         target.guardHold = (target.guardHold || 0) + dt;
@@ -607,9 +645,9 @@ function update(dt, now) {
       applyEnemyThreatScaling(e, threatProfile);
       if (outpostAffectsEnemy(e)) { e.poison = 5; e.bleed = 5; e.outpostToxin = 5; }
       if (e.healer) e.hp = Math.min(e.maxHp, e.hp + e.regen * dt);
-      if (e.burn > 0) { e.burn -= dt; damageEnemy(e, 7 * dt); }
-      if (e.poison > 0) { e.poison -= dt; damageEnemy(e, (e.outpostToxin > 0 ? 16 : 4) * dt); }
-      if (e.bleed > 0) { e.bleed -= dt; damageEnemy(e, (e.outpostToxin > 0 ? 10 : 2.5) * dt); }
+      if (e.burn > 0) { e.burn -= dt; damageEnemy(e, 7 * dt, 0, {statSource:e.burnSource || "unknown"}); }
+      if (e.poison > 0) { e.poison -= dt; damageEnemy(e, (e.outpostToxin > 0 ? 16 : 4) * dt, 0, {statSource:"toxin"}); }
+      if (e.bleed > 0) { e.bleed -= dt; damageEnemy(e, (e.outpostToxin > 0 ? 10 : 2.5) * dt, 0, {statSource:"toxin"}); }
       if (!state.enemies.includes(e)) return;
       e.hit = Math.max(0, e.hit - dt); e.slow = Math.max(0, e.slow - dt); e.freeze = Math.max(0, (e.freeze || 0) - dt); e.outpostToxin = Math.max(0, (e.outpostToxin || 0) - dt); e.exposed = Math.max(0, e.exposed - dt); e.rally = Math.max(0, (e.rally || 0) - dt); e.guardBreak = Math.max(0, (e.guardBreak || 0) - dt);
       if (e.slow <= 0) e.slowFactor = 1;

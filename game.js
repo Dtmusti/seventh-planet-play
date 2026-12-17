@@ -152,7 +152,12 @@ function persistAppSettings() {
 }
 
 const initialResources = startingResourcesForDifficulty(requestedDifficultyId);
+function logUpgrade(kind,id,level=1){
+  const wave=Math.max(1,state.wave+(state.active || kind==="tower" || kind==="auto" || kind==="research" || kind==="lab" || kind==="support"?1:0));
+  state.battleStats.history.push({wave,kind,id,level});
+}
 const state = {
+  battleStats:newBattleStats(),
   difficultyId: requestedDifficultyId, credits: initialResources.credits, iron: initialResources.iron, sarmit: initialResources.sarmit, health: PLANET.city.maxHealth, wave: 0, active: false, selectedTower: null, selectedBuilding: null, focusedTower: null, hoverTower: null, focusedBuilding: null, selectedEnemy: null, aimPoint: null,
   armedAbility: null, resonance: 0, maxResonance: PLANET.hero.baseResonance, shockLevel: 1, ignitionLevel: 1,
   towers: [], enemies: [], projectiles: [], spawns: [], effects: [], lastTime: 0, gameTime: 0,
@@ -280,6 +285,7 @@ function makeOperationSnapshot() {
   return {
     version: 1,
     savedAt: Date.now(),
+    battleStats:state.battleStats,
     state: {
       difficultyId: state.difficultyId, credits: state.credits, iron: state.iron, sarmit: state.sarmit, health: state.health, wave: state.wave,
       active: state.active, completed: state.completed, gameOver: state.gameOver, manualPaused: state.manualPaused,
@@ -335,6 +341,8 @@ function restoreGame(campaign = GameSave.load()) {
   state.routeChoicePending = Boolean(route.choicePending); state.routeSelections = (route.selections || []).map(cellKey => cellMap.get(cellKey)).filter(Boolean);
   state.routeAnchor = route.anchor ? cellMap.get(route.anchor) || null : null; state.routeTip = route.tip ? cellMap.get(route.tip) || null : null; state.routeSelectionParents = cloneSaveData(route.selectionParents || {});
   state.routeSelectionJunctions = cloneSaveData(route.selectionJunctions || []); state.routeSelectionGateLinks = cloneSaveData(route.selectionGateLinks || []); state.routeLimit = route.limit || 0;
+  const stats=snapshot.battleStats;
+  state.battleStats=stats?.sources && Array.isArray(stats.history) ? cloneSaveData(stats) : newBattleStats(true);
   state.towers = cloneSaveData(snapshot.towers || []);
   state.towers.forEach((tower, index) => {
     tower.focusFire = Boolean(tower.focusFire); tower.focusTarget = null; tower.autoUpgrade = Boolean(tower.autoUpgrade);
@@ -730,6 +738,7 @@ function buyResourceCenter(center = state.pendingCenter) {
   const cost = isOutpost && level ? outpostUpgradeCost(level) : center.cost;
   if (state.credits < cost.c || state.iron < cost.i || state.sarmit < cost.s) return setBanner(`Kaynak merkezi için yeterli kredi, demir veya ${LOCAL_RESOURCE.name} yok.`);
   state.credits -= cost.c; state.iron -= cost.i; state.sarmit -= cost.s; state.resourceCenters[centerKey] = isOutpost ? level + 1 : true;
+  if(isOutpost)logUpgrade("support","outpost",level+1);
   const centerCell = cellMap.get(centerKey), centerColor = center.type === "outpost" ? "#d7ff2f" : center.type === "credit" ? "#f1c85c" : center.type === "iron" ? "#bdc5cd" : LOCAL_RESOURCE.color;
   if (centerCell) addEffect({ x: centerCell.x, y: centerCell.y, radius: 36 + (isOutpost ? level + 1 : 1) * 12, life: .48, duration: .48, visualLevel: isOutpost ? level + 1 : 1, color: centerColor });
   if (isOutpost && level === 0) state.outpostOrder.push(centerKey);
@@ -863,7 +872,7 @@ function refreshTowerInfo(tower = state.hoverTower || state.focusedTower) {
 function upgradeTower(tower) {
   const cost = towerUpgradeCost(tower); if (!cost) return;
   if (state.credits < cost.c || state.iron < cost.i || state.sarmit < cost.s) return setBanner(`Kule yükseltmesi için yeterli kredi, demir veya ${LOCAL_RESOURCE.name} yok.`);
-  state.credits -= cost.c; state.iron -= cost.i; state.sarmit -= cost.s; tower.level++; state.focusedTower = tower; state.upgradePreviewTower = null;
+  state.credits -= cost.c; state.iron -= cost.i; state.sarmit -= cost.s; tower.level++; logUpgrade("tower",tower.type,tower.level); state.focusedTower = tower; state.upgradePreviewTower = null;
   addEffect({ x: tower.x, y: tower.y, radius: 38 + tower.level * 10, life: .45, duration: .45, visualLevel: tower.level, color: TOWER_TYPES[tower.type].color });
   setBanner(`${TOWER_TYPES[tower.type].name} seviye ${tower.level} oldu.`); refreshTowerInfo(tower); updateUI(); saveGame();
 }
@@ -896,6 +905,7 @@ function processAutoTowerUpgradesAfterWave() {
     const cost = towerUpgradeCost(tower);
     if (!cost || !canAfford(cost)) break;
     state.credits -= cost.c; state.iron -= cost.i; state.sarmit -= cost.s; tower.level++;
+    logUpgrade("auto",tower.type,tower.level);
     addEffect({ x: tower.x, y: tower.y, radius: 38 + tower.level * 10, life: .45, duration: .45, visualLevel: tower.level, color: TOWER_TYPES[tower.type].color });
     upgraded.push(tower);
   }
@@ -1424,6 +1434,7 @@ function finishCityBuilding(id, cell = null) {
   const cost = cityBuildingCost(id, level);
   if (state.credits < cost.c || state.iron < cost.i || state.sarmit < cost.s) return setBanner("Şehir yapısı için yeterli kaynak yok.");
   state.credits -= cost.c; state.iron -= cost.i; state.sarmit -= cost.s; state.buildings[id]++;
+  if(id==="lab")logUpgrade("lab",id,state.buildings[id]);
   if (cell) state.buildingCells[id] = key(cell.q, cell.r);
   const buildingCell = cell || cellMap.get(state.buildingCells[id]);
   if (buildingCell) addEffect({ x: buildingCell.x, y: buildingCell.y, radius: 36 + state.buildings[id] * 11, life: .52, duration: .52, visualLevel: state.buildings[id], color: id === "lab" ? "#59edff" : id === "depot" ? "#c294ff" : id === "market" ? "#ffd45e" : "#79e6bd" });
@@ -1549,6 +1560,7 @@ function chooseBanner(id) {
   if (!banner) return;
   const level = (state.banners[id]?.level || 0) + 1;
   state.banners[id] = { ...banner, level };
+  logUpgrade("banner",id,level);
   if (banner.special === "resonance") state.maxResonance = Math.min(PLANET.hero.baseResonance + 4, state.maxResonance + 1);
   state.pendingBannerChoices = [];
   state.pausedForChoice = false;
@@ -1704,7 +1716,7 @@ function createRouteEditor({state, path, pathKeys, routeParents, routeJunctionKe
 function progressResearch() {
   if (!state.research) return;
   state.research.remaining--;
-  if (state.research.remaining <= 0) { state.researches[state.research.id] = true; if (state.research.id === "commandReserveI" || state.research.id === "commandReserveII") state.maxResonance = Math.min(7, state.maxResonance + 2); setBanner(`${state.research.name} tamamlandı.`); state.research = null; saveGame(); }
+  if (state.research.remaining <= 0) { state.researches[state.research.id] = true; logUpgrade("research",state.research.id); if (state.research.id === "commandReserveI" || state.research.id === "commandReserveII") state.maxResonance = Math.min(7, state.maxResonance + 2); setBanner(`${state.research.name} tamamlandı.`); state.research = null; saveGame(); }
 }
 
 function triggerGameOver() {
@@ -1724,6 +1736,7 @@ function showGameOverModal() {
 }
 
 function resetRun(preserveResources = false, keepDepot = false) {
+  state.battleStats=newBattleStats();
   const saved = preserveResources && state.savedResources ? state.savedResources : startingResourcesForDifficulty(state.difficultyId);
   const depotCell = keepDepot ? state.buildingCells.depot : null;
   state.credits = saved.credits; state.iron = saved.iron; state.sarmit = saved.sarmit; state.health = PLANET.city.maxHealth; state.wave = 0; state.active = false;
@@ -1768,6 +1781,7 @@ function chooseReward(perk) {
   if (perk.id === "city") state.health = Math.min(PLANET.city.maxHealth, state.health + 4);
   if (perk.id === "credit") grantResources({ c: 85 });
   state.perks[perk.id] = { ...perk, level: (state.perks[perk.id]?.level || 0) + 1 };
+  logUpgrade("perk",perk.id,state.perks[perk.id].level);
   state.pausedForReward = false; ui.rewardModal.classList.add("hidden"); setBanner(`${perk.name} alındı.`); updateUI(); saveGame();
   if (state.lootChests.length) openLootChest();
 }
