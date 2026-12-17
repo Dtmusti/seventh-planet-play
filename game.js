@@ -824,7 +824,7 @@ function recycleTower(tower) {
 function targetSelectMarkup(slot, selected) { return `<label>Öncelik ${slot + 1}<select data-priority="${slot}">${TARGETING_OPTIONS.map(([value, label]) => `<option value="${value}" ${value === selected ? "selected" : ""}>${label}</option>`).join("")}</select></label>`; }
 function refreshTowerInfo(tower = state.hoverTower || state.focusedTower) {
   ui.displayedTower = tower || null;
-  if (!tower) { ui.towerInfo.innerHTML = "<strong>Kule bilgisi</strong><span>U ile yükselt · Shift+U ile en üst seviyeye çıkar. Bir kuleye gel veya tıkla.</span><button id=\"tower-upgrade\" class=\"upgrade-action\" disabled>Seviye Yükselt</button>"; ui.towerUpgrade = document.getElementById("tower-upgrade"); return; }
+  if (!tower) { ui.towerInfo.innerHTML = "<strong>Kule bilgisi</strong><span>U: maliyet · U + sol tık: yükselt · Shift+U + sol tık: bütçe sınırına kadar yükselt. Bir kuleye gel veya tıkla.</span><button id=\"tower-upgrade\" class=\"upgrade-action\" disabled>Seviye Yükselt</button>"; ui.towerUpgrade = document.getElementById("tower-upgrade"); return; }
   const type = TOWER_TYPES[tower.type], stats = towerStats(tower), cost = towerUpgradeCost(tower), terrainBonus = terrainBonusForTower(tower);
   tower.priorities ||= ["random", "random", "random"];
   tower.focusFire = Boolean(tower.focusFire);
@@ -1792,6 +1792,7 @@ function screenToWorld(event) {
 }
 function beginMapDrag(event) {
   if (event.button !== 0) return;
+  sweep.pressed=sweep.held?sweep.quote:null;
   state.mapDrag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, cameraX: state.camera.x, cameraY: state.camera.y, moved: false };
   canvas.setPointerCapture?.(event.pointerId);
 }
@@ -1845,7 +1846,17 @@ canvas.addEventListener("pointermove", updateMapDrag);
 canvas.addEventListener("pointerup", endMapDrag);
 canvas.addEventListener("pointercancel", endMapDrag);
 canvas.addEventListener("click", event=>{
+  const pressed=sweep.pressed;
+  sweep.pressed=null;
   if (performance.now() < state.skipCanvasClickUntil) return;
+  if(sweep.held){
+    event.preventDefault();
+    if(event.button===0){
+      sweep.pointer=event;
+      sweepUpgrade(Boolean(event.shiftKey),pressed);
+    }
+    return;
+  }
   const { x, y } = screenToWorld(event), cell=pointToCell(x,y); if(!cell) { cancelSelection(); return; }
   if(state.armedAbility){ state.armedAbility==="shock"?useShock(cell):useIgnition(cell); return; }
   const resourceCenter = centerAt(cell); if (resourceCenter) return openCenterBriefing(resourceCenter);
@@ -2136,65 +2147,93 @@ ui.cloudSignUp.onclick = () => submitCloudAuth("signUp");
 ui.cloudSignOut.onclick = async () => { await CloudSave.signOut(); updateCloudAccountUi("Hesaptan çıkıldı. Yerel kayıt bu cihazda kalır."); };
 window.addEventListener("seventh-planet-cloud-auth", () => { updateCloudAccountUi(); updateMainMenuUi(); });
 
-// A physical U press can charge each structure only once, except explicit Shift+U.
-const sweep={pointer:null,held:false,seen:new Set()};
+// U previews only. A fresh left click must match the quoted target and price.
+const sweep={pointer:null,held:false,seen:new Set(),quote:null,pressed:null};
 const upgradeBadge=document.createElement("div");
 upgradeBadge.style.cssText="position:fixed;pointer-events:none;z-index:9999;background:#091925ed;border:1px solid currentColor;border-radius:7px;padding:6px 10px;font:bold 13px system-ui";
 upgradeBadge.hidden=true;
 document.body.appendChild(upgradeBadge);
 function stopSweep(){
-  sweep.held=false;sweep.seen.clear();upgradeBadge.hidden=true;
+  sweep.held=false;sweep.quote=null;sweep.pressed=null;sweep.seen.clear();upgradeBadge.hidden=true;
 }
 function sweepAllowed(){
-  return !state.gameOver&&!state.completed&&!state.armedAbility&&!state.selectedBuilding&&!state.selectedTower&&
+  return !state.gameOver&&state.health>0&&!(window.SARM_DEMO&&state.completed)&&!state.armedAbility&&!state.selectedBuilding&&!state.selectedTower&&
     !state.pendingTower&&!state.routeChoicePending&&!document.querySelector('.choice-modal:not(.hidden)')&&ui.depotPanel.classList.contains("hidden");
 }
-function sweepUpgrade(maximum=false){
+function sweepUpgrade(maximum=false,confirm=null){
   if(!sweepAllowed()){stopSweep();return;}
   const event=sweep.pointer;
   if(!event)return;
-  const point=screenToWorld(event), tower=towerAt(point), city=!tower&&buildingAt(point);
-  const id=city?.id, token=tower||id;
-  const level=()=>tower?tower.level:state.buildings[id];
-  const cost=()=>tower?towerUpgradeCost(tower):id && !["lab","repair","market"].includes(id) &&
-    level()>0 && level()<CITY_BUILDINGS[id].max ? cityBuildingCost(id,level()) : null;
-  let label="Yapının üzerine gel",ok=true;
-  if(token){
-    let price=cost();
-    label=price?resourceCostText(price):"Yükseltme yok";
-    ok=Boolean(price&&canAfford(price));
-    if(sweep.seen.has(token)) {label="Bu geçişte işlendi";ok=false;}
-    else if(ok){
-      sweep.seen.add(token);
-      const total={c:0,i:0,s:0};
-      do {
-        const old=level();
-        if(tower)upgradeTower(tower);else finishCityBuilding(id);
-        if(level()<=old)break;
-        for(const k of Object.keys(total))total[k]+=price[k]||0;
-        price=cost();
-      }while(maximum&&price&&canAfford(price));
-      label="Sv. "+level()+" · "+resourceCostText(total);
-    }else if(price)label="Yetersiz · "+label;
+  const point=screenToWorld(event), cell=pointToCell(point.x,point.y);
+  const center=cell&&centerAt(cell);
+  const tower=!center&&towerAt(point), id=!center&&!tower&&buildingAt(point)?.id;
+  const token=center||tower||id;
+  const level=()=>center?centerLevel(center):tower?tower.level:state.buildings[id];
+  function priceAt(lv){
+    if(center){
+      if(!lv)return center.cost;
+      return center.type==="outpost"&&lv<3?outpostUpgradeCost(lv):null;
+    }
+    if(tower)return towerUpgradeCost({...tower,level:lv});
+    if(!id||["lab","repair","market"].includes(id)||!lv||lv>=CITY_BUILDINGS[id].max)return null;
+    return cityBuildingCost(id,lv);
+  }
+  let label="Yapının veya merkezin üzerine gel",ok=false;
+  sweep.quote=null;
+  if(token && sweep.seen.has(token))label="Bu geçişte işlem yapıldı";
+  else if(token){
+    const from=level(), first=priceAt(from);
+    let to=from,total={c:0,i:0,s:0};
+    for(let price=first;price;price=priceAt(to)){
+      const next={c:total.c+(price.c||0),i:total.i+(price.i||0),s:total.s+(price.s||0)};
+      if(!canAfford(next))break;
+      total=next;
+      to++;
+      if(!maximum)break;
+    }
+    if(to===from)label=first?"Yetersiz · "+resourceCostText(first):center&&center.type!=="outpost"?"Merkez faal":"Yükseltme yok";
+    else {
+      ok=true;
+      const action=from===0?(to===1?"Etkinleştir":"Etkinleştir → Sv. "+to):"Sv. "+from+" → "+to;
+      const summary=action+" · "+resourceCostText(total);
+      label=summary+" · Sol tık";
+      sweep.quote={token,summary,maximum};
+      if(confirm && confirm.token===token && confirm.summary===summary && confirm.maximum===maximum){
+        sweep.seen.add(token);
+        sweep.quote=null;
+        while(level()<to){
+          const old=level();
+          if(center)buyResourceCenter(center);
+          else if(tower)upgradeTower(tower);
+          else finishCityBuilding(id);
+          if(level()<=old)break;
+        }
+        label=level()===to?"Tamamlandı · "+resourceCostText(total):"İşlem durdu";
+      }
+    }
   }
   upgradeBadge.textContent="↑ "+label;
-  Object.assign(upgradeBadge.style,{color:ok?"#77ffad":"#ff837b",left:Math.max(0,Math.min(innerWidth-265,event.clientX+18))+"px",top:Math.max(0,event.clientY-42)+"px"});
+  Object.assign(upgradeBadge.style,{color:ok?"#77ffad":"#ff837b",left:Math.max(0,Math.min(innerWidth-405,event.clientX+18))+"px",top:Math.max(0,event.clientY-42)+"px"});
   upgradeBadge.hidden=false;
 }
 canvas.addEventListener("mousemove",event=>{
   sweep.pointer=event;
-  if(sweep.held&&!event.buttons)sweepUpgrade();
+  if(sweep.held&&!event.buttons)sweepUpgrade(event.shiftKey);
 });
 canvas.addEventListener("mouseleave",()=>{sweep.pointer=null;stopSweep();});
-document.addEventListener("keyup",event=>{if(event.key.toLowerCase()==="u")stopSweep();});
+document.addEventListener("keyup",event=>{
+  if(event.key.toLowerCase()==="u")stopSweep();
+  else if(event.key==="Shift"&&sweep.held)sweepUpgrade(false);
+});
 window.addEventListener("blur",()=>{sweep.pointer=null;stopSweep();});
 document.addEventListener("keydown", event => {
   const target = event.target;
   if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
   const keyName = event.key.toLowerCase();
+  if(keyName==="shift"&&sweep.held&&!event.repeat)sweepUpgrade(true);
   if(keyName==="u"&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
     if(event.repeat||!sweepAllowed()||target?.isContentEditable)return;
-    event.preventDefault();sweep.held=!event.shiftKey;sweepUpgrade(event.shiftKey);return;
+    event.preventDefault();sweep.held=true;sweepUpgrade(event.shiftKey);return;
   }
   if (event.key === "Escape") {
     if(sweep.held||!upgradeBadge.hidden){stopSweep();return;}
