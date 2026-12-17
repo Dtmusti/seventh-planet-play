@@ -123,8 +123,9 @@ function getPointAlongPath(progress) {
 function summonOffset(front,back) {
   return (3*(front.radius||12)+(back.radius||12))/65;
 }
+const shieldSpawnGap=2.6;
 function staggerShields(spawns) {
-  // Randomly select distinct gaps between ordinary units. Keep bosses at the end.
+  // Reserve ordinary units between carriers, including a shielded final boss.
   const shield=s=>ENEMIES[s.type]?.shieldCarrier;
   const ordered=[...spawns].sort((a,b)=>a.at-b.at);
   const times=ordered.map(s=>s.at);
@@ -133,18 +134,51 @@ function staggerShields(spawns) {
   const regular=troops.filter(s=>!shield(s));
   const carriers=shuffle(troops.filter(shield));
   const gaps=Array.from({length:regular.length+1},(_,i)=>i);
-  const reserveTail=bosses.length && shield(bosses[0]) && regular.length;
-  const choices=shuffle(reserveTail?gaps.slice(0,-1):gaps);
-  if(reserveTail)choices.push(regular.length);
+  const intervals=Math.max(0,carriers.length-1)+(shield(bosses[0]||{})?1:0);
+  const between=intervals?Math.min(3,Math.floor(regular.length/intervals)):0;
+  const spare=regular.length-between*intervals;
+  const offsets=carriers.map(()=>Math.floor(Math.random()*(spare+1))).sort((a,b)=>a-b);
   const slots=gaps.map(()=>[]);
-  carriers.forEach((s,i)=>slots[choices[i%choices.length]].push(s));
+  carriers.forEach((s,i)=>slots[i*between+offsets[i]].push(s));
   const plan=[];
   for(const i of gaps){
     plan.push(...slots[i]);
     if(regular[i])plan.push(regular[i]);
   }
   plan.push(...bosses);
-  plan.forEach((s,i)=>{s.at=times[i];spawns[i]=s;});
+  // Roll spacing once after route assignment, including specials and shared entrances.
+  // Save absolute times so loading an operation never re-rolls the wave.
+  const tuning=enemyWaveTuning();
+  const speedScale=1.08*tuning.speed*tuning.introSpeed*difficultyDefinition().speed*(1+enemyThreatProfile().speed);
+  const entrances=new Map();
+  let at=0, lastCarrier=-1;
+  plan.forEach((s,i)=>{
+    const entry=enemyPathById.get(s.routeId)?.[0];
+    const gate=entry ? key(entry.q,entry.r) : s.routeId;
+    const previous=entrances.get(gate);
+    const data=ENEMIES[s.type];
+    const gap=i ? Math.max(.21,times[i]-times[i-1]) : 0;
+    at=i ? at+gap*(1.02+Math.random()*.36) : times[0];
+    if(previous){
+      const front=previous.data;
+      const separation=(front.radius||12)+(data.radius||12)+5;
+      const travel=separation/Math.max(1,front.speed*speedScale);
+      const interval=Math.min(Math.max(.26,gap*1.52),Math.max(.26,travel))*(1.01+Math.random()*.31);
+      at=Math.max(at,previous.spawn.at+interval);
+    }
+    if(shield(s)){
+      if(lastCarrier>=0){
+        // Spread any extra time over the intervening slots instead of a single long pause.
+        const extra=Math.max(0,plan[lastCarrier].at+shieldSpawnGap+Math.random()*.9-at);
+        for(let j=lastCarrier+1;j<i;j++)plan[j].at+=extra*(j-lastCarrier)/(i-lastCarrier);
+        at+=extra;
+      }
+      lastCarrier=i;
+    }
+    s.at=at;
+    entrances.set(gate,{spawn:s,data});
+    spawns[i]=s;
+  });
 }
 // A route is a path, not an occupancy grid. Crossings and shared segments
 // must never throttle another unit, including when the leading unit is frozen.
@@ -159,9 +193,15 @@ function releaseScheduledEnemies(now) {
   const pending=[];
   for(const spawn of state.spawns){
     if(spawn.at>now){pending.push(spawn);continue;}
-    if(spawnEnemy(spawn.type,spawn.routeId))state.lastSpawnShield=!!ENEMIES[spawn.type].shieldCarrier;
+    if(spawnEnemy(spawn.type,spawn.routeId)){
+      state.lastSpawnShield=!!ENEMIES[spawn.type].shieldCarrier;
+      if(state.lastSpawnShield)state.lastCarrierAt=now;
+    }
   }
-  if(pending.length)pending[0].afterShield=state.lastSpawnShield;
+  if(pending.length){
+    pending[0].afterShield=state.lastSpawnShield;
+    pending[0].lastCarrierAt=state.lastCarrierAt;
+  }
   state.spawns=pending;
 }
 function spawnEnemy(type, requestedRouteId = null, spawnContext = null) {
@@ -581,7 +621,10 @@ function update(dt, now) {
     const enemyCount = state.enemies.length;
     state.enemies = state.enemies.filter(repairEnemyRuntimeState);
     if (state.enemies.length !== enemyCount) setBanner("Geçersiz düşman durumu temizlendi; dalga akışı kurtarıldı.");
-    if(state.spawns.length)state.lastSpawnShield=!!state.spawns[0].afterShield;
+    if(state.spawns.length){
+      state.lastSpawnShield=!!state.spawns[0].afterShield;
+      state.lastCarrierAt=state.spawns[0].lastCarrierAt;
+    }
     releaseScheduledEnemies(now-state.waveStartedAt);
     state.shieldCarriers = state.enemies.filter(enemy => enemy.shieldCarrier && enemy.shieldHp > 0 && !enemy.dead);
     state.activeOutposts = RESOURCE_CENTERS.filter(center => center.type === "outpost" && centerLevel(center) > 0);
@@ -604,12 +647,19 @@ function update(dt, now) {
           const summonProfile = riftSummonProfile();
           const summonedType = Math.random() < summonProfile.rareChance ? summonProfile.rare : summonProfile.regular;
           const next=state.spawns[0];
-          const besideShield=state.lastSpawnShield || (next && ENEMIES[next.type].shieldCarrier);
+          const elapsed=now-state.waveStartedAt;
+          const besideShield=state.lastSpawnShield || (next && ENEMIES[next.type].shieldCarrier) ||
+            elapsed-(state.lastCarrierAt??-Infinity)<shieldSpawnGap ||
+            (ENEMIES[summonedType]?.shieldCarrier && state.spawns.some(s=>s.at-elapsed<shieldSpawnGap && ENEMIES[s.type].shieldCarrier));
           const type=besideShield && ENEMIES[summonedType]?.shieldCarrier ? summonProfile.regular : summonedType;
           if (type && spawnEnemy(type, e.routeId, { route:e.route, routeId:e.routeId, progress:Math.max(0,e.progress-summonOffset(e,ENEMIES[type])), portalEmpowered:e.portalEmpowered, summoned:true })) {
             e.summonedCount++;
             state.lastSpawnShield=!!ENEMIES[type].shieldCarrier;
-            if(state.spawns.length)state.spawns[0].afterShield=state.lastSpawnShield;
+            if(state.lastSpawnShield)state.lastCarrierAt=elapsed;
+            if(state.spawns.length){
+              state.spawns[0].afterShield=state.lastSpawnShield;
+              state.spawns[0].lastCarrierAt=state.lastCarrierAt;
+            }
           }
           e.summonCooldown = e.summonInterval;
         }

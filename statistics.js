@@ -133,8 +133,28 @@
     const cls="r-grid"+(boost?" boost":"");
     list.innerHTML='<div class="'+cls+'">'+headers.map(h=>'<small>'+h+'</small>').join("")+'</div>'+
       ids.map(id=>'<button class="'+cls+'" data-type="'+id+'" title="'+safe(TOWER_TYPES[id].name)+'" aria-label="'+safe(TOWER_TYPES[id].name)+'">'+logo(id)+(boost?'<span></span><span></span><span></span><span></span>':'<span class="r-bar"><i></i><i></i></span><span></span><span></span>')+'</button>').join("")+
-      desc(boost?"Aynı türdeki kurulu kulelerin ortalaması. Muhafız değerleri asker başınadır.":'<span style="color:#46dbc4">● Can</span>　<span style="color:#889dff">● Kalkan</span>　En yüksek toplam tam çubuktur.');
+      desc(boost?"Aynı türdeki kurulu kulelerin ortalaması. Muhafız değerleri asker başınadır.":'<span style="color:#46dbc4">● Can</span>　<span style="color:#889dff">● Kalkan</span>　Toplam hasara göre azalan sıra.');
     paint();
+  }
+  function rankDamage(rows){
+    const current=Array.from(list.querySelectorAll("[data-type]"));
+    const ranked=current.slice().sort((a,b)=>total(rows[b.dataset.type])-total(rows[a.dataset.type]));
+    if(ranked.every((button,i)=>button===current[i]))return;
+    const animate=panel.open && !appSettings.reducedMotion && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const before=animate ? new Map(current.map(b=>[b,b.getBoundingClientRect().top])) : null;
+    const focus=document.activeElement;
+    let anchor=current[0];
+    for(const button of ranked){
+      if(button===anchor)anchor=anchor.nextElementSibling;
+      else list.insertBefore(button,anchor);
+    }
+    if(current.includes(focus) && document.activeElement!==focus)focus.focus({preventScroll:true});
+    if(animate){
+      const shifts=ranked.map(b=>before.get(b)-b.getBoundingClientRect().top);
+      ranked.forEach((b,i)=>{
+        if(shifts[i])b.animate?.([{transform:"translateY("+shifts[i]+"px)"},{transform:"translateY(0)"}],{duration:175,easing:"ease-out"});
+      });
+    }
   }
   function paint(){
     const {rows,all}=collect(), boost=mode==="boost";
@@ -147,6 +167,7 @@
     byId("note").textContent=(state.battleStats.partial?"Eski kayıt · Sayaçlar güncellemeden itibaren çalışır. ":"")+
       (boost?"DPS tek hedefte kritik, yanma ve alan etkisi hariç teorik hasardır. Aralık yanındaki yüzde atış hızındaki artıştır.":"Kule toplamı dışında · "+other);
     if(mode==="log")return;
+    if(!boost)rankDamage(rows);
     for(const button of list.querySelectorAll("[data-type]")){
       const id=button.dataset.type,r=rows[id],cells=button.children;
       button.setAttribute("aria-pressed",String(id===selected));
