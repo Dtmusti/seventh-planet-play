@@ -321,7 +321,48 @@
       cityGroup.position.copy(toWorld(frame.city.x, frame.city.y)); updateHealth(cityHealth, frame.city.hp / frame.city.maxHp);
       cityBeacon.scale.setScalar(frame.settings.reducedMotion ? .12 : .12 + Math.sin(frame.time * 2) * .018);
     }
+    const soldiers=[], flag=new THREE.Group(), rays=[];
+    effectGroup.add(flag);
+    mesh(flag,cylinder,white,[0,.24,0],[.018,.48,.018]);
+    mesh(flag,box,cyan,[.14,.39,0],[.28,.16,.04]);
+    function drawRay(start,end,index,frame){
+      const axis=end.clone().sub(start), side=axis.clone().cross(yAxis).normalize();
+      const up=side.clone().cross(axis).normalize();
+      const time=frame.settings.reducedMotion?0:frame.time;
+      if(!rays[index])rays[index]=[-1,0,1].map(strand=>{
+        const geo=new THREE.BufferGeometry();
+        geo.setAttribute("position",new THREE.BufferAttribute(new Float32Array(65*3),3));
+        const line=new THREE.Line(geo,new THREE.LineBasicMaterial({transparent:true,opacity:strand?.55:1}));
+        line.frustumCulled=false;effectGroup.add(line);return line;
+      });
+      rays[index].forEach((line,j)=>{
+        line.visible=true;
+        line.material.color.setHSL(((160+time*210+(j-1)*42)%360)/360,1,j===1?.8:.62);
+        const pos=line.geometry.attributes.position;
+        for(let i=0;i<=64;i++){
+          const u=i/64,a=u*axis.length()*10-time*10,w=Math.sin(Math.PI*u);
+          const v=start.clone().addScaledVector(axis,u).addScaledVector(side,w*(.03*Math.sin(a)+(j-1)*.1*Math.sin(a*.8))).addScaledVector(up,w*(j-1)*.1*Math.cos(a*.8));
+          pos.setXYZ(i,v.x,v.y,v.z);
+        }
+        pos.needsUpdate=true;
+      });
+    }
     function updateEffects(frame) {
+      rays.forEach(group=>group.forEach(line=>line.visible=false));
+      flag.visible=!!frame.flag;
+      if(frame.flag)flag.position.copy(toWorld(frame.flag.x,frame.flag.y));
+      soldiers.forEach(g=>g.visible=false);
+      frame.guards.forEach((guard,i)=>{
+        if(!soldiers[i]){
+          const g=new THREE.Group();effectGroup.add(g);soldiers.push(g);
+          mesh(g,cylinder,metal,[0,.22,0],[.105,.28,.105]);
+          mesh(g,sphere,white,[0,.42,0],[.11,.11,.11]);
+          mesh(g,box,cyan,[0,.44,.085],[.16,.05,.06]);
+          mesh(g,box,dark,[.1,.29,.15],[.07,.07,.36]);
+        }
+        const g=soldiers[i];g.visible=true;g.position.copy(toWorld(guard.x,guard.y));
+        if(guard.target){const p=toWorld(guard.target.x,guard.target.y);g.lookAt(p.x,g.position.y,p.z);}
+      });
       rangeRing.visible = Boolean(frame.selectedTower);
       if (frame.selectedTower) { rangeRing.position.copy(toWorld(frame.selectedTower.x, frame.selectedTower.y)); rangeRing.position.y = .13; rangeRing.scale.setScalar(frame.selectedTower.range / frame.cellSize); }
       const preview = frame.buildPreview;
@@ -336,17 +377,23 @@
       beamPool.forEach(object => { object.visible = false; }); effectPool.forEach(object => { object.visible = false; });
       const intensity = Math.max(0, Math.min(1, frame.settings.effects / 100));
       const beamBudget = Math.round(beamPool.length * intensity), ringBudget = Math.round(effectPool.length * intensity);
-      let beamIndex = 0, ringIndex = 0;
+      let beamIndex = 0, ringIndex = 0, rayIndex=0;
       frame.projectiles.forEach(view => {
         const targets = view.targets.length ? view.targets : view.target ? [view.target] : [];
         targets.forEach(target => {
           if (beamIndex >= beamBudget) return;
           const object = beamPool[beamIndex++], start = toWorld(view.x, view.y), end = toWorld(target.x, target.y);
           start.y = 1.05; end.y = target.air ? 1.55 : .42;
-          const delta = end.clone().sub(start), alpha = Math.min(1, view.life / Math.max(.03, view.duration));
-          object.visible = true; object.position.copy(start).add(end).multiplyScalar(.5); object.quaternion.setFromUnitVectors(yAxis, delta.clone().normalize());
-          object.scale.set(view.kind === "gammaBeam" ? .035 : .016, delta.length(), view.kind === "gammaBeam" ? .035 : .016);
-          object.material.color.set(view.color || "#a4efff"); object.material.opacity = .3 + alpha * .65;
+          if(view.kind==="gammaBeam"){drawRay(start,end,rayIndex++,frame);return;}
+          const t=1-view.life/view.duration;
+          end.lerp(start,1-t);
+          if(view.towerType==="artillery" || view.towerType==="aegis")end.y+=4*t*(1-t);
+          if(["aegis","artillery","sniper","cannon"].includes(view.towerType))start.lerp(end,.89);
+          const delta=end.clone().sub(start);
+          object.visible=true;object.position.copy(start).add(end).multiplyScalar(.5);
+          object.quaternion.setFromUnitVectors(yAxis,delta.clone().normalize());
+          object.scale.set(.038,delta.length(),.038);
+          object.material.color.set(view.color || "#a4efff");object.material.opacity=.92;
         });
       });
       frame.effects.forEach(view => {
@@ -406,6 +453,7 @@
     }
     function dispose() {
       if (disposed) return; disposed = true;
+      rays.forEach(group=>group.forEach(line=>{line.geometry.dispose();line.material.dispose();}));
       geometryCache.forEach(geometry => geometry.dispose()); materialCache.forEach(mat => mat.dispose()); disposableMaterials.forEach(mat => mat.dispose());
       scene.traverse(object => { if (object.isInstancedMesh) object.dispose(); });
       webgl.dispose(); webgl.domElement.remove(); towers.clear(); enemies.clear(); dying.clear(); enemyPool.clear();

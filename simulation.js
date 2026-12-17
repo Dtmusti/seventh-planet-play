@@ -150,16 +150,25 @@ function advanceConvoy(e,step,leaders) {
   let next=Math.min(e.route.length-1,e.progress+step);
   const here=distanceToCity(e);
   for(const front of leaders){
-    if(front.dead || front.hp<=0)continue;
+    if(front.dead || front.hp<=0 || front.blockedByGuard || !!front.air!==!!e.air)continue;
     const gap=convoyGap(front,e);
     const sameLane=front.routeId===e.routeId;
     const apart=distance(e,front);
     if(!sameLane && apart>gap+step*100)continue;
-    if(sameLane && here-distanceToCity(front)<gap-1e-6)return;
+    // Match the leader's pace instead of alternating between a full step and a stop.
+    if(sameLane){
+      const room=here-distanceToCity(front)-gap;
+      const segment=Math.floor(e.progress);
+      const length=distance(e.route[segment],e.route[segment+1]||e.route[segment])||80;
+      next=Math.min(next,e.progress+Math.max(0,room)/length);
+    }
     if(apart>gap+step*100)continue;
     const point=getPointAlongPath(next,e.route);
     if(distance(point,front)>=gap)continue;
-    if(apart<gap) return;
+    if(apart<gap){
+      if(distance(point,front)>apart)continue;
+      return;
+    }
     let low=e.progress,high=next;
     for(let i=0;i<12;i++){
       const mid=(low+high)/2;
@@ -188,15 +197,17 @@ function releaseConvoy(now) {
 }
 function spawnEnemy(type, requestedRouteId = null, spawnContext = null) {
   const data = ENEMIES[type];
-  const routes = activeEnemyPaths().filter(isUsableEnemyRoute);
-  const requestedRoute = spawnContext?.route || enemyPathById.get(requestedRouteId);
-  const route = isUsableEnemyRoute(requestedRoute) ? requestedRoute : routes[Math.floor(Math.random() * routes.length)] || enemyPaths.find(isUsableEnemyRoute);
+  let route = spawnContext?.route || enemyPathById.get(requestedRouteId);
+  if (!isUsableEnemyRoute(route)) {
+    const routes = activeEnemyPaths().filter(isUsableEnemyRoute);
+    route = routes[Math.floor(Math.random() * routes.length)] || enemyPaths.find(isUsableEnemyRoute);
+  }
   if (!data || !isUsableEnemyRoute(route)) {
     setBanner("Geçerli bir saldırı hattı bulunamadı; düşman doğumu güvenle atlandı.");
     return false;
   }
-  const entry=getPointAlongPath(spawnContext?.progress||0,route);
-  if(state.enemies.some(front=>!front.dead && front.hp>0 && distance(entry,front)<convoyGap(front,data)))
+  const entry = getPointAlongPath(spawnContext?.progress||0,route);
+  if(state.enemies.some(front=>!front.dead && front.hp>0 && !front.blockedByGuard && !!front.air===!!data.air && distance(entry,front)<convoyGap(front,data)+3))
     return spawnContext?.summoned ? false : "waiting";
   const portalEmpowered = typeof spawnContext?.portalEmpowered === "boolean" ? spawnContext.portalEmpowered : Boolean(route?.[0] && gateKeys.has(key(route[0].q, route[0].r)));
   const portalMultiplier = portalEmpowered ? 2 : 1;
@@ -365,12 +376,12 @@ function registerTowerShot(tower,shot){
   lastTowerShot.set(tower,shot);
 }
 function liveShotTarget(shot){
-  if(!state.active || state.gameOver || state.health<=0 || !shot)return null;
+  if(!state.active || state.gameOver || state.health<=0 || !shot) return null;
   const tower=shotOwners.get(shot);
   if(!tower || !state.towers.includes(tower))return null;
   const alive=e=>e && !e.dead && e.hp>0 && state.enemies.includes(e);
   const target=alive(shot.target)?shot.target:shot.targets?.find(alive);
-  if(!target || distance(tower,target)>towerStats(tower).range)return null;
+  if(!target || (shot.kind==="gammaBeam" && distance(tower,target)>towerStats(tower).range))return null;
   return target;
 }
 function firingTarget(tower){
@@ -381,6 +392,7 @@ function visibleImpact(effect){
   return !(effect.towerImpact || effect.kind==="lava") || Boolean(liveShotTarget(impactShots.get(effect)));
 }
 function endTowerAttacks(){
+  contactsThisStep.length=0;
   state.projectiles=[];
   state.effects=state.effects.filter(e=>!e.towerImpact && e.kind!=="lava");
   for(const tower of state.towers){
@@ -390,6 +402,9 @@ function endTowerAttacks(){
   }
 }
 
+// The renderer and collision logic share the same flight clock.
+const contactsThisStep=[];
+const flightSeconds = { aegis:.64, artillery:.64, cannon:.64, sniper:.256, chain:.256, ice:.64, flame:.16, resonator:1.28 };
 function fireTowers(dt) {
   const support = frontlineBonuses();
   state.towers.forEach(t => {
@@ -407,13 +422,14 @@ function fireTowers(dt) {
     const damage = stats.damage * .85 * (1 + .2 * perkLevel) * (1 + .12 * (state.perks.allDamage?.level || 0)) * (state.buildings.lab ? 1.1 : 1) * (t.type === "sniper" && state.researches.sniperRounds ? 1.2 : 1) * (t.buff > 0 ? 1.35 : 1) * (critical ? 1.75 : 1) * airDamageMultiplier;
     const rateBonus = Math.min(.70, .1 * (state.perks.allRate?.level || 0) + perkModifier("rate", t.type) + bannerModifier("towerRate") + gammaAuraRateBonus(t));
     const cooldown = type.fixedInterval ? stats.rate : Math.max(.12, stats.rate * (1 - rateBonus) * (t.buff > 0 ? .68 : 1));
-    const projectile = { x: t.x, y: t.y, target, towerType: t.type, level: t.level, lavaDuration: t.type === "artillery" && t.level === 3 ? type.lavaVisualDuration : 0, lavaCells: type.lavaVisualCells, damage, shieldDamage: damage * (1 + (t.level - 1) * .35) * (1 + support.shield + perkModifier("shield", t.type) + bannerModifier("shield")), bypassShield: t.type === "gamma" || (t.level >= 3 && Math.random() < .25), splash: (type.splash || 0) * (t.type === "artillery" ? 1 + .2 * perkLevel : 1) * (1 + perkModifier("splash", t.type)), burn: (type.burn || (t.type === "artillery" ? 1.4 : 0)) * (1 + perkModifier("burn", t.type)), slow: (type.slow || 0) * (t.type === "ice" && state.researches.cryoLattice ? 1.45 : 1) * (1 + perkModifier("slow", t.type)), slowFactor: type.slowFactor || .42, freezeChance: type.freezeChance || 0, freezeDuration: type.freezeDuration || 0, chain: (type.chain || 0) + perkModifier("chain", t.type), expose: (type.expose || 0) * (1 + perkModifier("expose", t.type)), color: critical ? "#fff8a8" : type.color, impactDelay: .16, resolved: false, life: .16, duration: .16 };
+    const duration = flightSeconds[t.type] || .16;
+    const projectile = { x: t.x, y: t.y, target, towerType: t.type, level: t.level, lavaDuration: t.type === "artillery" && t.level === 3 ? type.lavaVisualDuration : 0, lavaCells: type.lavaVisualCells, damage, shieldDamage: damage * (1 + (t.level - 1) * .35) * (1 + support.shield + perkModifier("shield", t.type) + bannerModifier("shield")), bypassShield: t.type === "gamma" || (t.level >= 3 && Math.random() < .25), splash: (type.splash || 0) * (t.type === "artillery" ? 1 + .2 * perkLevel : 1) * (1 + perkModifier("splash", t.type)), burn: (type.burn || (t.type === "artillery" ? 1.4 : 0)) * (1 + perkModifier("burn", t.type)), slow: (type.slow || 0) * (t.type === "ice" && state.researches.cryoLattice ? 1.45 : 1) * (1 + perkModifier("slow", t.type)), slowFactor: type.slowFactor || .42, freezeChance: type.freezeChance || 0, freezeDuration: type.freezeDuration || 0, chain: (type.chain || 0) + perkModifier("chain", t.type), expose: (type.expose || 0) * (1 + perkModifier("expose", t.type)), color: critical ? "#fff8a8" : type.color, resolved: false, life: duration, duration };
     if (t.type === "ice") projectile.kind = "iceStorm";
     if (t.type === "flame") projectile.kind = "flameBreath";
     if (t.type === "gamma") {
       const beamTargets = [target, ...candidates.filter(candidate => candidate !== target).sort((a, b) => distance(a, target) - distance(b, target)).filter(candidate => distance(candidate, target) < 100).slice(0, projectile.chain)];
       projectile.kind = "gammaBeam";
-      projectile.resolved = true; projectile.impactDelay = 0;
+      projectile.resolved = true;
       projectile.targets = beamTargets;
       projectile.duration = cooldown;
       projectile.life = cooldown;
@@ -445,20 +461,61 @@ function guardPriorityTarget(candidates, tower) {
   return candidates[Math.floor(Math.random() * candidates.length)] || null;
 }
 
-function validGuardTarget(target, tower, guard, stats) {
-  return Boolean(target && state.enemies.includes(target) && !target.air && distance(tower, target) <= stats.range && (!target.guard || target.guard === guard) && !(target.boss && target.guardBreak > 0));
+// Clamp every road segment to the deployment circle before projecting the cursor.
+function rallyPoint(tower, point=tower, tolerance=Infinity) {
+  const range=towerStats(tower).range;
+  let best=null, nearest=tolerance;
+  for(const route of enemyPaths) for(let i=1;i<route.length;i++){
+    const a=route[i-1], b=route[i], length=distance(a,b);
+    if(!length)continue;
+    const dx=(b.x-a.x)/length, dy=(b.y-a.y)/length;
+    const along=p=>(p.x-a.x)*dx+(p.y-a.y)*dy;
+    const middle=along(tower), cross=(tower.x-a.x)*dy-(tower.y-a.y)*dx;
+    if(Math.abs(cross)>range)continue;
+    const half=Math.sqrt(range*range-cross*cross);
+    const lo=Math.max(0,middle-half), hi=Math.min(length,middle+half);
+    if(lo>hi)continue;
+    const u=Math.max(lo,Math.min(hi,along(point)));
+    const x=a.x+u*dx, y=a.y+u*dy, gap=Math.hypot(point.x-x,point.y-y);
+    if(gap<=nearest){ best={x,y,dx,dy}; nearest=gap; }
+  }
+  return best;
 }
-
+const formations=new WeakMap();
+function deployGuards(tower,stats=towerStats(tower)){
+  const count=tower.level===1?3:4;
+  const old=formations.get(tower);
+  if(old && old.routes===enemyPaths && old.range===stats.range && old.count===count && old.flag===tower.rally)return old.ready;
+  const center=rallyPoint(tower,tower.rally||tower);
+  formations.set(tower,{routes:enemyPaths,range:stats.range,count,flag:tower.rally,ready:!!center});
+  tower.guards ||= [];
+  if(!center){tower.guards.forEach(g=>{g.target=null;g.station=null;});return false;}
+  const health=guardHealth(tower);
+  while(tower.guards.length<count)tower.guards.push({hp:health,maxHp:health,cooldown:.15,respawn:0,target:null});
+  tower.guards.length=count;
+  tower.guards.forEach((g,i)=>{
+    const side=(i%2?1:-1)*11, along=(Math.floor(i/2)-.5)*21;
+    const x=center.x+along*center.dx-side*center.dy, y=center.y+along*center.dy+side*center.dx;
+    const scale=Math.min(1,stats.range/(Math.hypot(x-tower.x,y-tower.y)||1));
+    g.station={x:tower.x+(x-tower.x)*scale,y:tower.y+(y-tower.y)*scale};
+    g.x=g.station.x;g.y=g.station.y;g.heading=Math.atan2(-center.dy,-center.dx);g.id=i;
+    if(g.target && distance(g.station,g.target)>33)g.target=null;
+  });
+  return true;
+}
+function guardHealth(tower){
+  return Math.round((110 + tower.level * 35) * (1 + perkModifier("guardHealth", "outpost") + bannerModifier("guardHealth")));
+}
+function validGuardTarget(target,guard) {
+  return target && !target.dead && target.hp>0 && !target.air && !target.guard &&
+    !(target.boss && target.guardBreak>0) && distance(guard.station,target)<=33;
+}
 function updateGuardUnits(dt) {
   state.enemies.forEach(enemy => { enemy.blockedByGuard = false; enemy.guard = null; enemy.meleeTarget = null; });
   state.towers.filter(tower => tower.type === "outpost").forEach(tower => {
-    const required = tower.level === 1 ? 3 : 4;
-    tower.guards ||= [];
-    while (tower.guards.length < required) tower.guards.push({ hp: 0, maxHp: 0, cooldown: 0, respawn: 0, target: null });
-    tower.guards.slice(required).forEach(guard => { if (guard.target?.guard === guard) guard.target.guard = null; });
-    tower.guards = tower.guards.slice(0, required);
-    const stats = towerStats(tower);
-    const health = Math.round((110 + tower.level * 35) * (1 + perkModifier("guardHealth", "outpost") + bannerModifier("guardHealth")));
+    const stats=towerStats(tower);
+    if(!deployGuards(tower,stats)) return;
+    const health = guardHealth(tower);
     const damage = Math.round(stats.damage * 1.15 * (1 + perkModifier("guardDamage", "outpost") + bannerModifier("guardDamage")));
     const rateBonus = Math.min(.70, .1 * (state.perks.allRate?.level || 0) + perkModifier("rate", "outpost") + bannerModifier("towerRate") + gammaAuraRateBonus(tower));
     const attackInterval = Math.max(.32, .78 * (1 - rateBonus) * (tower.buff > 0 ? .68 : 1));
@@ -468,17 +525,17 @@ function updateGuardUnits(dt) {
       if (guard.hp > 0 && oldMax !== health) guard.hp = Math.min(health, guard.hp * health / oldMax);
       if (guard.respawn > 0) { guard.respawn -= dt; if (guard.respawn <= 0) { guard.hp = health; guard.cooldown = .15; } return; }
       if (guard.hp <= 0) { guard.hp = health; guard.cooldown = .15; }
-      let target = tower.focusFire && validGuardTarget(guard.target, tower, guard, stats) ? guard.target : null;
-      if (!target) {
-        const candidates = state.enemies.filter(enemy => !enemy.air && !enemy.guard && distance(tower, enemy) <= stats.range && !(enemy.boss && enemy.guardBreak > 0));
-        target = guardPriorityTarget(candidates, tower);
-      }
+      guard.x=guard.station.x;guard.y=guard.station.y;
+      guard.strike=Math.max(0,(guard.strike||0)-dt);
+      let target=state.enemies.includes(guard.target) && validGuardTarget(guard.target,guard) ? guard.target : null;
+      if(!target)target=guardPriorityTarget(state.enemies.filter(e=>validGuardTarget(e,guard)),tower);
       guard.target = target;
       if (!target) { guard.hp = Math.min(guard.maxHp, guard.hp + guard.maxHp * .18 * dt); return; }
       target.guard = guard; target.meleeTarget = guard; target.blockedByGuard = true;
-      guard.x = target.x; guard.y = target.y;
+      guard.heading=Math.atan2(target.y-guard.y,target.x-guard.x);
+      guard.x=target.x-16*Math.cos(guard.heading);guard.y=target.y-16*Math.sin(guard.heading);
       guard.cooldown -= dt;
-      guard.strike = Math.max(0, (guard.strike || 0) - dt);
+
       if (guard.cooldown <= 0) { damageEnemy(target, damage, 0, { shieldDamage: damage * 1.25 }); guard.strike = .16 + tower.level * .025; guard.cooldown = attackInterval; }
       if (!state.enemies.includes(target)) { guard.target = null; guard.hp = Math.min(guard.maxHp, guard.hp + guard.maxHp * .22 * dt); return; }
       if (target.boss) {
@@ -504,6 +561,7 @@ function updateGuardUnits(dt) {
 }
 
 function update(dt, now) {
+  contactsThisStep.length=0;
   // Bozuk/eski durumdan gelen NaN süre bütün hareketi NaN'e çevirmesin;
   // geçersiz kare güvenle atlanır ve sonraki karede simülasyon sürer.
   dt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, .4) : 0;
@@ -562,15 +620,21 @@ function update(dt, now) {
       }
     });
     if (state.wave + 1 > 10) state.enemies.filter(e => e.healer).forEach(healer => state.enemies.filter(enemy => enemy !== healer && distance(enemy, healer) <= size * 3.5).forEach(enemy => { enemy.hp = Math.min(enemy.maxHp, enemy.hp + healer.regen * .35 * dt); }));
-    fireTowers(dt);
     state.projectiles.slice().forEach(p => {
-      // Visual lifetime is independent from the fixed impact delay. A renderer
-      // may lengthen, shorten or omit an animation without changing combat.
+      if (!liveShotTarget(p)) {
+        if(p.kind==="gammaBeam"){
+          const owner=shotOwners.get(p);
+          if(owner)owner.cooldown=0;
+        }
+        state.projectiles.splice(state.projectiles.indexOf(p), 1);
+        return;
+      }
       p.life = Math.max(0, p.life - dt);
-      if (!p.resolved) p.impactDelay -= dt;
-      if (!p.resolved && (p.impactDelay <= 0 || !state.enemies.includes(p.target))) {
+      if (!p.resolved && p.life <= 1e-9) {
+        p.life = 0;
         const target = p.target;
         if (state.enemies.includes(target)) {
+          contactsThisStep.push(p);
           const freezesTarget = p.freezeChance > 0 && Math.random() < p.freezeChance;
           damageEnemy(target, p.damage, p.burn, p);
           if (p.slow && state.enemies.includes(target)) {
@@ -581,15 +645,26 @@ function update(dt, now) {
           if (p.expose) target.exposed = Math.max(target.exposed, p.expose);
           if (p.splash) state.enemies.slice().filter(e => e !== target && distance(e, target) < p.splash).forEach(e => damageEnemy(e, p.damage * .55, p.burn, p));
           if (p.chain) state.enemies.filter(e => e !== target).sort((a, b) => distance(a, target) - distance(b, target)).slice(0, p.chain).filter(e => distance(e, target) < 100).forEach(e => damageEnemy(e, p.damage * .62, p.burn, p));
-          addEffect({ x: target.x, y: target.y, radius: (p.splash || 18) * (1 + ((p.level || 1) - 1) * .18), life: .22 + (p.level || 1) * .025, duration: .22 + (p.level || 1) * .025, visualLevel: p.level || 1, color: p.color },p);
+          addEffect({ x: target.x, y: target.y, weapon:p.towerType, airHit:!!target.air, radius: (p.splash || 18) * (1 + ((p.level || 1) - 1) * .18), life: .22 + (p.level || 1) * .025, duration: .22 + (p.level || 1) * .025, visualLevel: p.level || 1, color: p.color },p);
           if (p.lavaDuration) addLavaVisual(target, p.lavaDuration, p.lavaCells, p.level || 1,p);
         }
         p.resolved = true;
       }
       if (p.resolved && p.life <= 0) state.projectiles.splice(state.projectiles.indexOf(p), 1);
     });
+    if(state.health>0 && state.enemies.length) fireTowers(dt);
     if (!state.spawns.length && !state.enemies.length) completeWave();
     if (state.health <= 0) triggerGameOver();
+  }
+  if(!state.active || state.manualPaused){
+    for(const tower of state.towers){
+      if(tower.type!=="outpost")continue;
+      deployGuards(tower);
+      if(!state.active)for(const g of tower.guards){
+        if(!g.station)continue;
+        g.target=null;g.x=g.station.x;g.y=g.station.y;
+      }
+    }
   }
   // Dalga tamamlandıktan sonra bile son patlama halkalarının ömrü akmaya devam eder.
   // Yalnızca oyuncunun açıkça duraklattığı anda görsel zaman da durur.

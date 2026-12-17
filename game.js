@@ -298,7 +298,7 @@ function makeOperationSnapshot() {
     // Muhafız/hedef referansları canlı savaş nesneleridir; birbirlerine işaret
     // ettikleri için kayıt paketine aktarılmazlar. Yüklemede hedefler yeniden seçilir.
     towers: state.towers.map(({ focusTarget, guards = [], ...tower }) => ({ ...tower, focusTarget: null, guards: guards.map(({ target, ...guard }) => ({ ...guard, target: null })) })),
-    enemies: state.enemies.map(({ guard, route, ...enemy }) => ({
+    enemies: state.enemies.map(({ guard, meleeTarget, route, ...enemy }) => ({
       ...cloneSaveData(enemy),
       // routeIndex eski kayıtlarla uyumluluk için kalır; asıl kimlik artık
       // rota sırası değişse dahi doğru hattı çözen imzadır.
@@ -1844,7 +1844,37 @@ function useIgnition(cell) {
   const ability = PLANET.hero.abilities.ignition;
   if(state.resonance<ability.resonanceCost||!state.active)return; state.resonance-=ability.resonanceCost; state.towers.filter(t=>distance(t,cell)<ability.radius).forEach(t=>t.buff=ability.baseDuration+state.ignitionLevel*ability.durationPerLevel); addEffect({x:cell.x,y:cell.y,radius:ability.radius,life:.5,color:"#ffbd62"}); setBanner(`${ability.name}: yakındaki kuleler aşırı yüklendi.`); state.armedAbility=null; ui.ignition.classList.remove("armed");
 }
+function flagOwner(){
+  const t=state.focusedTower;
+  return t?.type==="outpost" && state.flagSelection===t && state.towers.includes(t) && !state.gameOver && !state.selectedTower && !state.selectedBuilding && !state.armedAbility ? t : null;
+}
+function flagButton(t){return {x:t.x+43,y:t.y-36};}
+function flagPreview(t,point){
+  return point && distance(t,point)<=towerStats(t).range ? rallyPoint(t,point,22) : null;
+}
+function handleFlag(point){
+  const t=flagOwner();
+  if(!t)return false;
+  if(distance(point,flagButton(t))<=19 && state.flagTower!==t){
+    state.flagTower=t;state.flagPoint=null;hideTowerTooltip();
+    setBanner("Bayrak için menzil içindeki yola tıkla. Sağ tık veya Esc ile vazgeç.");
+    return true;
+  }
+  if(state.flagTower!==t)return false;
+  const spot=flagPreview(t,point);
+  if(!spot){setBanner("Bayrağı menzil çemberinin içinde, yol üzerine yerleştir.");return true;}
+  t.rally={x:spot.x,y:spot.y};
+  for(const g of t.guards||[]){
+    if(g.target?.guard===g){g.target.guard=null;g.target.meleeTarget=null;g.target.blockedByGuard=false;}
+    g.target=null;g.strike=0;
+  }
+  deployGuards(t);
+  state.flagSelection=null;state.flagTower=null;state.flagPoint=null;state.focusedTower=null;
+  refreshTowerInfo();setBanner("Muhafızlar yeni konumda.");saveGame();
+  return true;
+}
 function cancelSelection() {
+  state.flagSelection=null;state.flagTower=null;state.flagPoint=null;
   const hadSelection = Boolean(state.selectedTower || state.selectedBuilding || state.armedAbility || state.focusedTower || state.focusedBuilding || state.pendingCenter || state.focusedCenter);
   state.selectedTower = null; state.selectedBuilding = null; state.armedAbility = null; state.aimPoint = null; state.buildPreviewPoint = null; state.buildingPreviewPoint = null; state.focusedTower = null; state.hoverTower = null; state.upgradePreviewTower = null; state.pendingCenter = null; state.focusedCenter = null;
   state.focusedBuilding = null;
@@ -1871,7 +1901,9 @@ canvas.addEventListener("click", event=>{
     }
     return;
   }
-  const { x, y } = screenToWorld(event), cell=pointToCell(x,y); if(!cell) { cancelSelection(); return; }
+  const { x, y } = screenToWorld(event);
+  if(handleFlag({x,y}))return;
+  const cell=pointToCell(x,y); if(!cell) { cancelSelection(); return; }
   if(state.armedAbility){ state.armedAbility==="shock"?useShock(cell):useIgnition(cell); return; }
   const resourceCenter = centerAt(cell); if (resourceCenter) return openCenterBriefing(resourceCenter);
   if (state.selectedBuilding) {
@@ -1879,10 +1911,15 @@ canvas.addEventListener("click", event=>{
     if (Object.values(state.buildingCells).includes(key(cell.q, cell.r))) return setBanner("Bu şehir hücresi dolu.");
     return finishCityBuilding(state.selectedBuilding, cell);
   }
-  const clickedEnemy = enemyAt({ x, y });
-  if (clickedEnemy) { state.selectedEnemy = clickedEnemy; refreshEnemyInfo(); return; }
   const clickedTower = towerAt({ x, y });
-  if (clickedTower) { state.focusedCenter = null; state.pendingCenter = null; ui.centerModal.classList.add("hidden"); state.focusedTower = clickedTower; refreshTowerInfo(clickedTower); setBanner(`${TOWER_TYPES[clickedTower.type].name} inceleniyor.`); return; }
+  if(clickedTower){
+    state.flagTower=null;state.focusedCenter=null;state.pendingCenter=null;ui.centerModal.classList.add("hidden");
+    state.focusedTower=clickedTower;state.flagSelection=clickedTower.type==="outpost"?clickedTower:null;refreshTowerInfo(clickedTower);
+    setBanner(clickedTower.type==="outpost"?"Muhafızları konuşlandırmak için kulenin yanındaki bayrağa tıkla.":TOWER_TYPES[clickedTower.type].name+" inceleniyor.");
+    return;
+  }
+  const clickedEnemy = enemyAt({ x, y });
+  if (clickedEnemy && !state.selectedTower) { state.focusedTower=null;state.selectedEnemy = clickedEnemy; refreshEnemyInfo(); return; }
   const clickedBuilding = buildingAt({ x, y });
   if (clickedBuilding) {
     state.focusedBuilding = clickedBuilding.id;
@@ -1897,8 +1934,11 @@ canvas.addEventListener("click", event=>{
     if (state.routeChoicePending) return tryRouteCell(cell);
     return;
   }
+  if(state.selectedTower==="outpost" && !rallyPoint({...cell,type:"outpost",level:1,terrainBonus:activeTerrainBonus(cell)}))return setBanner("Karakol menzilinde konuşlanılabilecek bir yol gerekli.");
   if(state.pausedForReward)return; if(!canBuildTowerAt(cell))return setBanner("Bu hücrede inşa yapılamaz.");
-  const type=TOWER_TYPES[state.selectedTower]; if(!canAfford(type.cost))return setBanner(`Yeterli kredi, demir veya ${LOCAL_RESOURCE.name} yok.`); const terrainBonus = activeTerrainBonus(cell); state.credits-=type.cost.c||0;state.iron-=type.cost.i||0;state.sarmit-=type.cost.s||0;state.towers.push({x:cell.x,y:cell.y,cell:key(cell.q,cell.r),type:state.selectedTower,constructionCost:{...type.cost},terrainBonus,cooldown:.1,buff:0,level:1,priorities:["random","random","random"],autoUpgrade:false,autoUpgradeOrder:null,focusFire:false,focusTarget:null}); state.selectedTower=null; state.buildPreviewPoint=null; document.querySelectorAll(".tower-button").forEach(b=>b.classList.remove("active")); ui.selected.textContent="Kule kuruldu. Yeni kule için Savunma Dizilimi'nden seçim yap."; setBanner(`${type.name} kuruldu${terrainBonus ? ` · ${terrainBonusText(terrainBonus)} devralındı.` : "."}`); updateUI(); saveGame();
+  const type=TOWER_TYPES[state.selectedTower]; if(!canAfford(type.cost))return setBanner(`Yeterli kredi, demir veya ${LOCAL_RESOURCE.name} yok.`); const terrainBonus = activeTerrainBonus(cell); state.credits-=type.cost.c||0;state.iron-=type.cost.i||0;state.sarmit-=type.cost.s||0;state.towers.push({x:cell.x,y:cell.y,cell:key(cell.q,cell.r),type:state.selectedTower,constructionCost:{...type.cost},terrainBonus,cooldown:.1,buff:0,level:1,priorities:["random","random","random"],autoUpgrade:false,autoUpgradeOrder:null,focusFire:false,focusTarget:null});
+  if(state.selectedTower==="outpost")deployGuards(state.towers[state.towers.length-1]);
+  state.selectedTower=null; state.buildPreviewPoint=null; document.querySelectorAll(".tower-button").forEach(b=>b.classList.remove("active")); ui.selected.textContent="Kule kuruldu. Yeni kule için Savunma Dizilimi'nden seçim yap."; setBanner(`${type.name} kuruldu${terrainBonus ? ` · ${terrainBonusText(terrainBonus)} devralındı.` : "."}`); updateUI(); saveGame();
 });
 canvas.addEventListener("dblclick", event => {
   if (!state.routeChoicePending || (PLANET.route.initialRoutes || 1) < 2) return;
@@ -1910,6 +1950,12 @@ canvas.addEventListener("dblclick", event => {
 canvas.addEventListener("mousemove", event => {
   if (state.mapDrag?.moved) { state.terrainScan = null; hideTowerTooltip(); canvas.style.cursor = "grabbing"; return; }
   const { x, y } = screenToWorld(event);
+  const owner=flagOwner();
+  if(owner && (state.flagTower===owner || distance({x,y},flagButton(owner))<=19)){
+    state.flagPoint={x,y};state.hoverTower=null;hideTowerTooltip();
+    canvas.style.cursor=state.flagTower===owner?(flagPreview(owner,state.flagPoint)?"crosshair":"not-allowed"):"pointer";
+    return;
+  }
   const aimCell = pointToCell(x, y);
   const scanKey = aimCell && key(aimCell.q, aimCell.r);
   if (!scanKey) state.terrainScan = null;
@@ -1934,6 +1980,7 @@ canvas.addEventListener("mouseleave", () => {
 canvas.addEventListener("contextmenu", event => {
   event.preventDefault();
   const { x, y } = screenToWorld(event), cell = pointToCell(x, y);
+  if(state.flagTower){cancelSelection();return;}
   if (undoLatestPendingRouteCell(cell)) return;
   cancelSelection();
 });
@@ -2253,7 +2300,7 @@ document.addEventListener("keydown", event => {
   if(keyName==="u"&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
     if(event.repeat||!sweepAllowed()||target?.isContentEditable)return;
     event.preventDefault();
-    if(state.selectedTower || state.selectedBuilding || state.armedAbility || state.pendingCenter || !ui.depotPanel.classList.contains("hidden")) cancelSelection();
+    if(state.flagTower || state.selectedTower || state.selectedBuilding || state.armedAbility || state.pendingCenter || !ui.depotPanel.classList.contains("hidden")) cancelSelection();
     sweep.held=true;sweepUpgrade(event.shiftKey);return;
   }
   if (event.key === "Escape") {

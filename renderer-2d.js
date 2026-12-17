@@ -248,7 +248,7 @@ function drawGammaAuraRings() {
   });
 }
 function drawTowerRange() {
-  const tower = state.hoverTower || state.focusedTower; if (!tower) return;
+  const tower = flagOwner() || state.hoverTower || state.focusedTower; if (!tower) return;
   const type = TOWER_TYPES[tower.type], stats = towerStats(tower);
   ctx.save(); ctx.globalAlpha = .13; ctx.fillStyle = type.color; ctx.beginPath(); ctx.arc(tower.x, tower.y, stats.range, 0, Math.PI * 2); ctx.fill();
   ctx.globalAlpha = .75; ctx.strokeStyle = type.color; ctx.lineWidth = 2; ctx.setLineDash([7, 5]); ctx.beginPath(); ctx.arc(tower.x, tower.y, stats.range, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]); ctx.restore();
@@ -275,7 +275,7 @@ function drawAimPreview() {
 }
 function drawBuildPreview() {
   if (!state.selectedTower || state.armedAbility || !state.buildPreviewPoint) return;
-  const type = TOWER_TYPES[state.selectedTower], preview = state.buildPreviewPoint, valid = canBuildTowerAt(preview.cell);
+  const type = TOWER_TYPES[state.selectedTower], preview = state.buildPreviewPoint, valid = canBuildTowerAt(preview.cell) && (state.selectedTower!=="outpost" || !!rallyPoint({...preview.cell,type:"outpost",level:1,terrainBonus:activeTerrainBonus(preview.cell)}));
   const terrainBonus = activeTerrainBonus(preview.cell), stats = towerStats({ type: state.selectedTower, level: 1, terrainBonus });
   ctx.save();
   ctx.globalAlpha = valid ? .12 : .08; ctx.fillStyle = valid ? type.color : "#ff5f62"; ctx.beginPath(); ctx.arc(preview.x, preview.y, stats.range, 0, Math.PI * 2); ctx.fill();
@@ -767,11 +767,25 @@ function drawEnemies() {
     ctx.restore();
   });
 }
+function drawRallyFlag(){
+  const t=flagOwner();if(!t)return;
+  const placing=state.flagTower===t;
+  const p=placing && state.flagPoint ? flagPreview(t,state.flagPoint) : flagButton(t);
+  const spot=p || state.flagPoint;
+  const color=p?"#72ffcd":"#ff7278";
+  ctx.save();ctx.translate(spot.x,spot.y);
+  ctx.shadowBlur=8;ctx.shadowColor=color;
+  ctx.fillStyle="#071c2f";ctx.strokeStyle=color;ctx.lineWidth=1.6;
+  ctx.beginPath();ctx.arc(0,0,16,0,Math.PI*2);ctx.fill();ctx.stroke();
+  ctx.shadowBlur=0;ctx.strokeStyle="#ecffff";ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(-5,9);ctx.lineTo(-5,-9);ctx.stroke();
+  ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(-4,-9);ctx.lineTo(10,-5);ctx.lineTo(-4,1);ctx.fill();
+  ctx.restore();
+}
 function drawGuardUnits() {
-  if(!state.active || state.gameOver || state.health<=0)return;
-  state.towers.filter(tower => tower.type === "outpost").forEach(tower => (tower.guards || []).filter(guard => guard.target && state.enemies.includes(guard.target) && guard.hp > 0).forEach(guard => {
-    const heading = aurexHeading(guard.target), offset = enemyVisualRadius(guard.target) * .75;
-    const x = guard.x + Math.cos(heading) * offset, y = guard.y + Math.sin(heading) * offset;
+  if(state.gameOver || state.health<=0)return;
+  state.towers.filter(tower => tower.type === "outpost").forEach(tower => (tower.guards || []).filter(guard => guard.station && guard.hp > 0).forEach(guard => {
+    const {x,y,heading}=guard;
     const health = Math.max(0, guard.hp / guard.maxHp), sizePx = 21;
     const detailed = window.StructureArt?.drawGuard(ctx, x, y, state.gameTime, sizePx, "#59686a", heading, guard.id || 0);
     if (!detailed) {
@@ -838,9 +852,11 @@ function drawOutpostPoisonZones() {
 // Cosmetic only. Keep the simulation's impact clock.
 function drawAegisFlight(p, target, track, progress) {
   const n=p.level||1, quiet=appSettings.reducedMotion;
-  const t=quiet ? .72 : progress, scale=.78+n*.21;
-  const dx=target.x-p.x, dy=enemyVisualY(target)-p.y;
-  const d=Math.hypot(dx,dy), a=Math.atan2(dy,dx);
+  const t=progress, scale=.78+n*.21;
+  const vx=target.x-p.x, vy=enemyVisualY(target)-p.y;
+  const d=Math.hypot(vx,vy), a=Math.atan2(vy,vx);
+  const edge=Math.min(.35,enemyVisualRadius(target)/(d||1));
+  const dx=vx*(1-edge),dy=vy*(1-edge);
   if(!track.startPoint){
     const reach=Math.min(size*.37,d*.36), side=size*.14;
     track.startPoint={x:reach*Math.cos(a)-side*Math.sin(a),y:reach*Math.sin(a)+side*Math.cos(a)};
@@ -868,7 +884,7 @@ function drawAegisFlight(p, target, track, progress) {
     }
   }
   ctx.globalAlpha=1;
-  ctx.translate(x,y);ctx.rotate(angle);ctx.scale(scale,scale);
+  ctx.translate(x,y);ctx.rotate(angle);ctx.scale(scale,scale);ctx.translate(-9,0);
   const shape=(color,points)=>{
     ctx.fillStyle=color;ctx.beginPath();
     for(let i=0;i<points.length;i+=2)ctx.lineTo(points[i],points[i+1]);
@@ -896,7 +912,7 @@ function drawGarrisonBurst(p,t,n,dx,dy,unit){
   const count=4*n, quiet=appSettings.reducedMotion;
   ctx.lineCap="round";
   for(let i=0;i<count;i++){
-    const u=quiet?.62:(t-i*.6/(count-1))/.4;
+    const u=(t-i*.52/(count-1))/(1-i*.52/(count-1));
     if(u<0||u>1||(quiet&&i>0))continue;
     const soldier=(i* (2*n-1))%(2*n);
     const x=unit*(-.36+.72* soldier/(2*n-1)), y=-unit*.22;
@@ -920,7 +936,7 @@ function drawHeavyShell(t,n,dx,dy,unit){
   const start=Math.min(d*.6,unit*(1.01+n*.1));
   ctx.translate(start+(d-start)*t,0);
   const k=.85+.24*n;
-  ctx.scale(k,k);ctx.shadowColor=shell;ctx.shadowBlur=6;
+  ctx.scale(k,k);ctx.translate(-15,0);ctx.shadowColor=shell;ctx.shadowBlur=6;
   for(let i=0;i<n+2;i++){
     const u=(i+(t*5)%1)/(n+2),r=8+u*(14+n*6);
     ctx.globalAlpha=(1-u)*.86;ctx.strokeStyle=wake;ctx.lineWidth=2.5-u;
@@ -934,8 +950,10 @@ function drawHeavyShell(t,n,dx,dy,unit){
 }
 function drawTierShot(p) {
   const n=p.level||1, quiet=appSettings.reducedMotion;
-  const t=quiet?.65:Math.min(1,1-p.life/p.duration);
-  const dx=p.target.x-p.x, dy=enemyVisualY(p.target)-p.y;
+  const t=Math.min(1,1-p.life/p.duration);
+  const vx=p.target.x-p.x,vy=enemyVisualY(p.target)-p.y;
+  const edge=Math.min(.35,enemyVisualRadius(p.target)/(Math.hypot(vx,vy)||1));
+  const dx=vx*(1-edge),dy=vy*(1-edge);
   const unit=size*.82;
   ctx.save();
   ctx.translate(p.x,p.y);
@@ -943,14 +961,14 @@ function drawTierShot(p) {
   if(p.towerType==="sniper")drawGarrisonBurst(p,t,n,dx,dy,unit);
   else if(p.towerType==="cannon")drawHeavyShell(t,n,dx,dy,unit);
   else if(p.towerType==="ice"){
-    const source=state.towers.find(tower=>tower.type==="ice" && tower.x===p.x && tower.y===p.y);
-    const R=source?towerStats(source).range:TOWER_TYPES.ice.range, spin=quiet?0:t*1.4;
+
+    const R=Math.max(.1,Math.hypot(dx,dy)*t), spin=quiet?0:t*1.4;
     const fog=ctx.createRadialGradient(0,0,0,0,0,R);
     fog.addColorStop(0,"#e5ffff55");
     fog.addColorStop(.75,"#78cbff44");
     fog.addColorStop(1,"#acfaff12");
     ctx.fillStyle=fog;
-    ctx.globalAlpha=quiet?.45:Math.sin(Math.PI*t)**.5;
+    ctx.globalAlpha=quiet?.45:.35+.55*t;
     ctx.beginPath();ctx.arc(0,0,R,0,Math.PI*2);ctx.clip();ctx.fill();
     for(let j=0;j<n;j++){
       ctx.strokeStyle=["#dbffffbb","#83d7ffbb","#ffffffcc"][j];
@@ -976,7 +994,7 @@ function drawTierShot(p) {
         (2+n)*ctx.globalAlpha+.5,0,Math.PI*2);ctx.fill();
     }
   } else {
-    const h=unit*.64, d=Math.hypot(dx,dy+h);
+    const h=unit*.64, d=Math.hypot(dx,dy+h)*t;
     ctx.translate(0,-h);ctx.rotate(Math.atan2(dy+h,dx));
     if(p.towerType==="chain"){
       const bolt=(x,y,len,drift,count,width)=>{
@@ -994,7 +1012,7 @@ function drawTierShot(p) {
     } else {
       ctx.shadowBlur=5;ctx.shadowColor="#ffb638";
       for(let i=0;i<2+n*2;i++){
-        const u=(t+i/(2+n*2))%1;
+        const u=1-i/(2+n*2);
         ctx.strokeStyle=["#fff3a6","#ffbf57","#fffde2"][i%n];
         ctx.lineWidth=1+n*.65;
         ctx.beginPath();ctx.ellipse(d*u-5,0,5,4+u*(9+n*7),0,-1.45,1.45);ctx.stroke();
@@ -1017,75 +1035,52 @@ function drawEmbers(e){
 
 function drawFlameBreathProjectile(projectile) {
   const target = projectile.target;
-  if (!state.enemies.includes(target)) return;
+  if (!projectile.resolved && !state.enemies.includes(target)) return;
   const level = projectile.level || 1, dx = target.x - projectile.x, dy = enemyVisualY(target) - projectile.y, length = Math.hypot(dx, dy) || 1, phase = 1 - Math.max(0, projectile.life / (projectile.duration || .16));
-  const reach = Math.max(24, length * (.46 + phase * .54)), angle = Math.atan2(dy, dx), fade = Math.max(0, projectile.life / (projectile.duration || .16)), widthScale = 1 + (level - 1) * .22;
+  const reach = Math.max(0,length-enemyVisualRadius(target)) * phase, angle = Math.atan2(dy, dx), fade = .75 + .25 * phase, widthScale = 1 + (level - 1) * .22;
   ctx.save(); ctx.translate(projectile.x, projectile.y); ctx.rotate(angle); ctx.globalAlpha = fade * .32; ctx.fillStyle = "#ff5b34"; ctx.shadowColor = "#ff6e3e"; ctx.shadowBlur = 13;
   ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(reach * .48, -Math.max(14, length * .14) * widthScale, reach, 0); ctx.quadraticCurveTo(reach * .48, Math.max(14, length * .14) * widthScale, 0, 0); ctx.fill();
   ctx.globalAlpha = fade * .62; ctx.fillStyle = "#ffd36b"; ctx.shadowBlur = 6;
   ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(reach * .52, -Math.max(7, length * .065) * widthScale, reach * .88, 0); ctx.quadraticCurveTo(reach * .52, Math.max(7, length * .065) * widthScale, 0, 0); ctx.fill();
   ctx.restore();
 }
-// Keep visual playback independent of projectile resolution and damage.
-const tierPlayback = new Map();
-const tierTypes = new Set(["chain","resonator","artillery","ice","aegis","sniper","cannon"]);
-const shotTimeScale = {chain:4/2.5, resonator:4*2};
-let playbackSource;
-function drawTierPlayback() {
-  if (!state.active || state.gameOver || playbackSource !== state.projectiles) {
-    tierPlayback.clear();
-    playbackSource = state.projectiles;
-  }
-  for (const p of state.projectiles) {
-    if (!liveShotTarget(p) || !tierTypes.has(p.towerType) || tierPlayback.has(p)) continue;
-    const duration = p.duration || .16;
-    tierPlayback.set(p, {start:state.gameTime - (duration - p.life), duration});
-  }
-  for (const [p, track] of tierPlayback) {
-    if(!liveShotTarget(p)){tierPlayback.delete(p);continue;}
-    const age = (state.gameTime - track.start) / (shotTimeScale[p.towerType] ?? 4);
-    if (p.resolved && !track.impact) track.impact = {...p.target};
-    const target = p.towerType==="aegis" && p.target.hp>0 ? p.target : track.impact || p.target;
-    if (p.towerType==="aegis" && age>=0 && age<track.duration) {
-      drawAegisFlight(p, target, track, age/track.duration);
-      continue;
+const missileTracks=new WeakMap();
+function drawHelios(p,target){
+  const dx=target.x-p.x,dy=enemyVisualY(target)-p.y,d=Math.hypot(dx,dy);
+  const time=appSettings.reducedMotion?0:state.gameTime;
+  const scale=1+(p.level-1)*.22, hue=(160+time*210)%360;
+  ctx.save();ctx.translate(p.x,p.y);ctx.rotate(Math.atan2(dy,dx));ctx.lineCap="round";
+  const steps=Math.max(16,Math.ceil(d/3));
+  for(const strand of [-1,1,0]){
+    ctx.beginPath();
+    for(let i=0;i<=steps;i++){
+      const u=i/steps,x=u*d,phase=x*.21-time*10;
+      const y=Math.sin(Math.PI*u)*(1.6*Math.sin(phase)+strand*5.6*scale*Math.sin(phase*.76+time*4));
+      ctx.lineTo(x,y);
     }
-    if (age >= 0 && age < track.duration) {
-      drawTierShot({...p, target, duration:track.duration, life:track.duration-age});
-      continue;
-    }
-    const duration = .22 + p.level * .025;
-    if (p.towerType === "artillery" && age >= track.duration && age < track.duration + duration) {
-      drawEmbers({x:target.x, y:target.y, visualLevel:p.level, duration, life:duration-(age-track.duration)});
-    } else tierPlayback.delete(p);
+    ctx.strokeStyle=ctx.shadowColor="hsl("+((hue+strand*42+360)%360)+",100%,65%)";
+    ctx.shadowBlur=strand?5:12;ctx.globalAlpha=strand?.56:.93;ctx.lineWidth=(strand?1.25:4.5)*scale;ctx.stroke();
+    if(!strand){ctx.shadowBlur=0;ctx.strokeStyle="#f3ffff";ctx.lineWidth=1.45*scale;ctx.stroke();}
   }
+  ctx.restore();
 }
 function drawProjectiles() {
-  drawTierPlayback();
-  state.projectiles.filter(p => p.life > 0 && liveShotTarget(p)).forEach(p => {
-    if (p.kind === "gammaBeam") {
-      const duration = p.duration || .16, age = duration - p.life, fade = Math.max(0, Math.min(1, age / .08, p.life / .1));
-      const level = p.level || 1, beamScale = 1 + (level - 1) * .24;
-      (p.targets || []).filter(target => state.enemies.includes(target)).forEach((target, index) => {
-        const pulse = .72 + Math.sin(state.gameTime * 14 + index * 1.9) * .16;
-        ctx.save(); ctx.globalAlpha = fade * .28 * pulse; ctx.strokeStyle = "#59fca5"; ctx.shadowColor = "#59fca5"; ctx.shadowBlur = 18 * beamScale; ctx.lineWidth = 8 * beamScale;
-        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(target.x, enemyVisualY(target)); ctx.stroke();
-        ctx.globalAlpha = fade * .95; ctx.strokeStyle = "#d5ffe8"; ctx.shadowBlur = 7 * beamScale; ctx.lineWidth = 2.2 * beamScale;
-        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(target.x, enemyVisualY(target)); ctx.stroke(); ctx.restore();
-      });
+  const visible=state.projectiles.filter(p=>p.life>0 && liveShotTarget(p));
+  for(const p of contactsThisStep)if(state.active && !state.gameOver)visible.push(p);
+  visible.forEach(p => {
+    if(p.kind==="gammaBeam"){
+      for(const target of p.targets)if(state.enemies.includes(target))drawHelios(p,target);
       return;
     }
-    if (tierTypes.has(p.towerType)) return;
+    if(p.towerType==="aegis"){
+      if(!missileTracks.has(p))missileTracks.set(p,{});
+      return drawAegisFlight(p,p.target,missileTracks.get(p),1-p.life/p.duration);
+    }
     if (p.kind === "flameBreath") return drawFlameBreathProjectile(p);
-    if (!state.enemies.includes(p.target)) return;
-    const level = p.level || 1, visualScale = 1 + (level - 1) * .28, alpha = Math.max(0, p.life / (p.duration || .16));
-    ctx.save(); ctx.globalAlpha = alpha * .26; ctx.strokeStyle = p.color; ctx.shadowColor = p.color; ctx.shadowBlur = 9 * visualScale; ctx.lineWidth = 7 * visualScale;
-    ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.target.x, enemyVisualY(p.target)); ctx.stroke();
-    ctx.globalAlpha = alpha; ctx.strokeStyle = p.color; ctx.shadowBlur = 0; ctx.lineWidth = 2.2 * visualScale;
-    ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.target.x, enemyVisualY(p.target)); ctx.stroke();
-    ctx.restore();
+    drawTierShot(p);
   });
-  state.effects.forEach(e => { if (e.kind === "lava" || !visibleImpact(e)) return; const life = e.duration || .34, intensity = e.visualLevel || 1; ctx.save(); ctx.globalAlpha = Math.min(1, e.life / life); ctx.strokeStyle = e.color; ctx.shadowColor = e.color; ctx.shadowBlur = 5 * intensity; ctx.lineWidth = 3 * (1 + (intensity - 1) * .3); ctx.beginPath(); ctx.arc(e.x, e.y, e.radius * (1 - e.life / life * .25), 0, Math.PI * 2); ctx.stroke(); ctx.restore(); });
+  for(const e of state.effects)if(e.weapon==="artillery" && visibleImpact(e))drawEmbers(e);
+  state.effects.forEach(e => { if (e.kind === "lava" || !visibleImpact(e)) return; const life = e.duration || .34, intensity = e.visualLevel || 1; ctx.save(); ctx.globalAlpha = Math.min(1, e.life / life); ctx.strokeStyle = e.color; ctx.shadowColor = e.color; ctx.shadowBlur = 5 * intensity; ctx.lineWidth = 3 * (1 + (intensity - 1) * .3); ctx.beginPath(); ctx.arc(e.x, e.y-(e.airHit?12:0), e.radius * (1 - e.life / life * .25), 0, Math.PI * 2); ctx.stroke(); ctx.restore(); });
 }
 function drawLootChests() {
   state.lootChests.forEach(chest => {
@@ -1134,5 +1129,5 @@ function drawFlightShadow(enemy) {
 }
 function renderCanvas2D() {
   drawBackground(); ctx.save(); ctx.translate(canvas.width / 2, canvas.height / 2); ctx.scale(state.zoom, state.zoom); ctx.translate(-canvas.width / 2 + state.camera.x, -canvas.height / 2 + state.camera.y);
-  drawMap(); drawTerrainSignals(); drawLavaVisuals(); drawOutpostPoisonZones(); drawCity(); drawAimPreview(); drawBuildPreview(); drawCityBuildingPreview(); drawTowerRange(); drawGammaAuraRings(); drawOutpostRange(); drawUpgradePreview(); drawShields(); drawTowers(); drawProjectiles(); drawLootChests(); drawEnemies(); drawGuardUnits(); ctx.restore();
+  drawMap(); drawTerrainSignals(); drawLavaVisuals(); drawOutpostPoisonZones(); drawCity(); drawAimPreview(); drawBuildPreview(); drawCityBuildingPreview(); drawTowerRange(); drawGammaAuraRings(); drawOutpostRange(); drawUpgradePreview(); drawShields(); drawTowers(); drawProjectiles(); drawLootChests(); drawEnemies(); drawGuardUnits(); drawRallyFlag(); ctx.restore();
 }

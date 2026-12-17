@@ -71,7 +71,8 @@
         color: effect.color || "#ff8b48", level: effect.visualLevel || 1,
         routeCells: (effect.routeCells || []).map(point),
       })),
-      guards: !state.active || state.gameOver || state.health<=0 ? [] : state.towers.flatMap(tower => (tower.guards || []).filter(guard => guard.hp > 0 && guard.target && state.enemies.includes(guard.target)).map(guard => ({
+      flag: flagOwner() ? {...(state.flagTower===flagOwner() && state.flagPoint ? flagPreview(flagOwner(),state.flagPoint) || state.flagPoint : flagButton(flagOwner()))} : null,
+      guards: state.gameOver || state.health<=0 ? [] : state.towers.flatMap(tower => (tower.guards || []).filter(guard => guard.hp > 0 && guard.station).map(guard => ({
         id: idFor(guard, "guard"), x: guard.x, y: guard.y, hp: guard.hp, maxHp: guard.maxHp,
         strike: guard.strike || 0, level: tower.level, target: enemyPoint(guard.target),
       }))),
