@@ -191,7 +191,7 @@ const GAME_DATA = {
         flame: { key: "7", name: "Kül Ejderi Alev Kulesi", cost: { c: 102, i: 16 }, range: 177, damage: 17, splash: 55, rate: .4, color: "#ff6e3e", target: "ground", burn: 2.1, icon: "♨" },
         gamma: { key: "8", name: "Helios Gama Dizisi", cost: { c: 135, i: 22 }, range: 196.2, damage: 55, rate: .76, color: "#8cf68d", target: "all", chain: 2, icon: "☢" },
         resonator: { key: "9", name: "Kırıcı Rezonatör", cost: { c: 112, i: 18 }, range: 238, damage: 8, rate: .7, color: "#f5e681", target: "all", expose: 2.5, icon: "◉" },
-        cannon: { key: "0", name: "Ufuk Mızrağı Ağır Topu", cost: { c: 155, i: 27 }, range: 778, damage: 1036, rate: 20, levelRateReduction: 2, color: "#d7c6ab", target: "ground", icon: "▰" },
+        cannon: { key: "0", name: "Ufuk Mızrağı Ağır Topu", cost: { c: 155, i: 27 }, range: 778, damage: 1036, rate: 20 / 1.9, levelRateReduction: 2 / 1.9, color: "#d7c6ab", target: "ground", icon: "▰" },
       },
       cityBuildings: {
         ironMine: { key: "Z", name: "Demir Madeni", icon: "⛏", cost: { c: 75, i: 0, s: 0 }, max: 3, note: "+ dalga başı demir" },
@@ -772,7 +772,7 @@ const GAME_DATA = {
         "flame": {"key":"7","name":"Hidrotermal Jet Kulesi","cost":{"c":102,"i":16},"range":177,"damage":17,"splash":55,"rate":0.4,"color":"#75e8db","target":"ground","burn":2.1,"icon":"♨"},
         "gamma": {"key":"8","name":"Abisal Gama Dizisi","cost":{"c":135,"i":22},"range":196.2,"damage":55,"rate":0.76,"color":"#8cf68d","target":"all","chain":2,"icon":"☢"},
         "resonator": {"key":"9","name":"Sonar Rezonatörü","cost":{"c":112,"i":18,"s":4},"range":238,"damage":8,"rate":0.7,"color":"#f5e681","target":"all","expose":3,"icon":"◉"},
-        "cannon": {"key":"0","name":"Hadal Ağır Zıpkını","cost":{"c":155,"i":27},"range":778,"damage":1036,"rate":20,"levelRateReduction":2,"color":"#b1eee9","target":"ground","icon":"▰"}
+        "cannon": {"key":"0","name":"Hadal Ağır Zıpkını","cost":{"c":155,"i":27},"range":778,"damage":1036,"rate":20 / 1.9,"levelRateReduction":2 / 1.9,"color":"#b1eee9","target":"ground","icon":"▰"}
       }
     },
     mozel: {
@@ -1793,8 +1793,8 @@ const GAME_DATA = {
           },
           "range": 778,
           "damage": 1036,
-          "rate": 20,
-          "levelRateReduction": 2,
+          "rate": 20 / 1.9,
+          "levelRateReduction": 2 / 1.9,
           "color": "#b1eee9",
           "target": "ground",
           "icon": "▰"

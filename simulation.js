@@ -134,17 +134,30 @@ function distanceToCity(e) {
 }
 function convoyGap(front,back) {
   // Edge-to-edge free space equals the leading creature's body length.
-  const body=3*(front.radius||12)+(back.radius||12);
-  return front.shieldCarrier && back.shieldCarrier ?
-    Math.max(body,2*Math.max(front.shieldRadius||0,back.shieldRadius||0)) : body;
+  return 3*(front.radius||12)+(back.radius||12);
 }
 function staggerShields(spawns) {
-  const carriers=spawns.filter(s=>ENEMIES[s.type]?.shieldCarrier);
-  const end=spawns.reduce((t,s)=>Math.max(t,s.at),0);
-  for(const s of spawns)s.shieldGate=end*.2;
-  carriers.forEach((s,i)=>{
-    s.at=end*(.2+.8*(i+.08+.84*Math.random())/carriers.length);
-  });
+  // Randomly select distinct gaps between ordinary units. Keep bosses at the end.
+  const shield=s=>ENEMIES[s.type]?.shieldCarrier;
+  const ordered=[...spawns].sort((a,b)=>a.at-b.at);
+  const times=ordered.map(s=>s.at);
+  const bosses=ordered.filter(s=>ENEMIES[s.type]?.boss);
+  const troops=ordered.filter(s=>!ENEMIES[s.type]?.boss);
+  const regular=troops.filter(s=>!shield(s));
+  const carriers=shuffle(troops.filter(shield));
+  const gaps=Array.from({length:regular.length+1},(_,i)=>i);
+  const reserveTail=bosses.length && shield(bosses[0]) && regular.length;
+  const choices=shuffle(reserveTail?gaps.slice(0,-1):gaps);
+  if(reserveTail)choices.push(regular.length);
+  const slots=gaps.map(()=>[]);
+  carriers.forEach((s,i)=>slots[choices[i%choices.length]].push(s));
+  const plan=[];
+  for(const i of gaps){
+    plan.push(...slots[i]);
+    if(regular[i])plan.push(regular[i]);
+  }
+  plan.push(...bosses);
+  plan.forEach((s,i)=>{s.at=times[i];spawns[i]=s;});
 }
 function advanceConvoy(e,step,leaders) {
   let next=Math.min(e.route.length-1,e.progress+step);
@@ -182,18 +195,24 @@ function advanceConvoy(e,step,leaders) {
 function releaseConvoy(now) {
   // A blocked entry affects only its lane. Never discard a waiting unit.
   const busy=new Set(), waiting=[];
-  let carrierWaiting=false;
+  // Store the last release on the pending queue so mid-wave saves retain it.
+  let afterShield=state.spawns.length ? !!state.spawns[0].afterShield : !!state.lastSpawnShield;
+  let regularLeft=state.spawns.reduce((n,s)=>n+(!ENEMIES[s.type].shieldCarrier?1:0),0);
   for(const s of state.spawns){
     const carrier=ENEMIES[s.type].shieldCarrier;
-    if(s.at>now || busy.has(s.routeId) || (carrierWaiting && carrier)){waiting.push(s);continue;}
+    if(s.at>now || busy.has(s.routeId) || (afterShield && carrier && regularLeft>0)){waiting.push(s);continue;}
     const result=spawnEnemy(s.type,s.routeId);
     if(result==="waiting"){
       waiting.push(s);
-      if(carrier)carrierWaiting=true;
       busy.add(s.routeId);
+    }else{
+      if(!carrier)regularLeft--;
+      if(result===true)afterShield=!!carrier;
     }
   }
+  if(waiting.length)waiting[0].afterShield=afterShield;
   state.spawns=waiting;
+  state.lastSpawnShield=afterShield;
 }
 function spawnEnemy(type, requestedRouteId = null, spawnContext = null) {
   const data = ENEMIES[type];
@@ -598,7 +617,12 @@ function update(dt, now) {
         if (e.summonCooldown <= 0 && e.summonedCount < e.summonLimit) {
           const summonProfile = riftSummonProfile();
           const summonedType = Math.random() < summonProfile.rareChance ? summonProfile.rare : summonProfile.regular;
-          if (summonedType && (!ENEMIES[summonedType].shieldCarrier || now-state.waveStartedAt >= (state.spawns[0]?.shieldGate||0)) && spawnEnemy(summonedType, e.routeId, { route: e.route, routeId: e.routeId, progress: Math.max(0, e.progress - convoyGap(e,ENEMIES[summonedType])/65), portalEmpowered: e.portalEmpowered, summoned: true })) e.summonedCount++;
+          const type=state.lastSpawnShield && ENEMIES[summonedType]?.shieldCarrier ? summonProfile.regular : summonedType;
+          if (type && spawnEnemy(type, e.routeId, { route:e.route, routeId:e.routeId, progress:Math.max(0,e.progress-convoyGap(e,ENEMIES[type])/65), portalEmpowered:e.portalEmpowered, summoned:true })) {
+            e.summonedCount++;
+            state.lastSpawnShield=!!ENEMIES[type].shieldCarrier;
+            if(state.spawns.length)state.spawns[0].afterShield=state.lastSpawnShield;
+          }
           e.summonCooldown = e.summonInterval;
         }
       }
