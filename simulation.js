@@ -105,9 +105,13 @@ function enemyThreatProfile() {
   if (upgrades < 13) return { count: .20 * pressure, hp: .50 * pressure, speed: .30 * pressure };
   return { count: .40 * pressure, hp: .80 * pressure, speed: .35 * pressure };
 }
-function waveSpawnCount(group) {
+function baseWaveCount(group) {
   const baseCount = groupSpawnCount(group), enemy = ENEMIES[group.type];
   return enemy.boss ? baseCount : Math.ceil(baseCount * (1 + enemyThreatProfile().count) * difficultyDefinition().count);
+}
+
+function waveSpawnCount(group) {
+  return baseWaveCount(group) * (PLANET.spawnMultiplier || 1);
 }
 
 function getPointAlongPath(progress) {
@@ -119,66 +123,92 @@ function getPointAlongPath(progress) {
   return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
 }
 
-// Only used to place a summoned unit behind its caller, never as a movement limit.
-function summonOffset(front,back) {
-  return (3*(front.radius||12)+(back.radius||12))/65;
+// Distances are clearances along the route. Neither slows nor combat feed back into the clock.
+const shieldSpawnGap=2.6; // legacy summoner cooldown
+function rollClearance(range,last) {
+  const [min,max]=range;
+  const value=min+Math.random()*(max-min);
+  return Math.abs(value-last)<.02 ? min+(value-min+(max-min)/2)%(max-min) : value;
 }
-const shieldSpawnGap=2.6;
+function summonOffset(front,back) {
+  const shield=front.shieldCarrier && back.shieldCarrier;
+  const field=shield?'shieldRadius':'radius';
+  const gap=rollClearance(GAME_DATA.spawnSpacing[shield?'shield':'body'],front.lastSummonGap);
+  front.lastSummonGap=gap;
+  return gap+(front[field]+back[field])/(size*Math.sqrt(3));
+}
 function staggerShields(spawns) {
-  // Reserve ordinary units between carriers, including a shielded final boss.
-  const shield=s=>ENEMIES[s.type]?.shieldCarrier;
-  const ordered=[...spawns].sort((a,b)=>a.at-b.at);
-  const times=ordered.map(s=>s.at);
-  const bosses=ordered.filter(s=>ENEMIES[s.type]?.boss);
-  const troops=ordered.filter(s=>!ENEMIES[s.type]?.boss);
-  const regular=troops.filter(s=>!shield(s));
-  const carriers=shuffle(troops.filter(shield));
-  const gaps=Array.from({length:regular.length+1},(_,i)=>i);
-  const intervals=Math.max(0,carriers.length-1)+(shield(bosses[0]||{})?1:0);
-  const between=intervals?Math.min(3,Math.floor(regular.length/intervals)):0;
-  const spare=regular.length-between*intervals;
-  const offsets=carriers.map(()=>Math.floor(Math.random()*(spare+1))).sort((a,b)=>a-b);
-  const slots=gaps.map(()=>[]);
-  carriers.forEach((s,i)=>slots[i*between+offsets[i]].push(s));
-  const plan=[];
-  for(const i of gaps){
-    plan.push(...slots[i]);
-    if(regular[i])plan.push(regular[i]);
-  }
-  plan.push(...bosses);
-  // Roll spacing once after route assignment, including specials and shared entrances.
-  // Save absolute times so loading an operation never re-rolls the wave.
+  const gates=new Map(), tile=size*Math.sqrt(3), rules=GAME_DATA.spawnSpacing;
   const tuning=enemyWaveTuning();
-  const speedScale=1.08*tuning.speed*tuning.introSpeed*difficultyDefinition().speed*(1+enemyThreatProfile().speed);
-  const entrances=new Map();
-  let at=0, lastCarrier=-1;
-  plan.forEach((s,i)=>{
+  const scale=1.08*tuning.speed*tuning.introSpeed*difficultyDefinition().speed*(1+enemyThreatProfile().speed);
+  const info=s=>ENEMIES[s.type];
+  const speed=s=>info(s).speed*scale*(info(s).boss && state.wave+1===WAVES.length ? 1.15 : 1)/80;
+  const radii=(a,b,field)=>(info(a)[field]+info(b)[field])/tile;
+  // Duplicate the completed roster, including route coverage, random events and bosses.
+  const ordered=[...spawns].sort((a,b)=>a.at-b.at);
+  for(const s of ordered){
     const entry=enemyPathById.get(s.routeId)?.[0];
     const gate=entry ? key(entry.q,entry.r) : s.routeId;
-    const previous=entrances.get(gate);
-    const data=ENEMIES[s.type];
-    const gap=i ? Math.max(.21,times[i]-times[i-1]) : 0;
-    at=i ? at+gap*(1.02+Math.random()*.36) : times[0];
-    if(previous){
-      const front=previous.data;
-      const separation=(front.radius||12)+(data.radius||12)+5;
-      const travel=separation/Math.max(1,front.speed*speedScale);
-      const interval=Math.min(Math.max(.26,gap*1.52),Math.max(.26,travel))*(1.01+Math.random()*.31);
-      at=Math.max(at,previous.spawn.at+interval);
-    }
-    if(shield(s)){
-      if(lastCarrier>=0){
-        // Spread any extra time over the intervening slots instead of a single long pause.
-        const extra=Math.max(0,plan[lastCarrier].at+shieldSpawnGap+Math.random()*.9-at);
-        for(let j=lastCarrier+1;j<i;j++)plan[j].at+=extra*(j-lastCarrier)/(i-lastCarrier);
-        at+=extra;
+    if(!gates.has(gate))gates.set(gate,[]);
+    for(let i=0;i<(PLANET.spawnMultiplier||1);i++)gates.get(gate).push({...s});
+  }
+  spawns.length=0;
+  for(const list of gates.values()){
+    const troops=list.filter(s=>!info(s).shieldCarrier && !info(s).boss);
+    const bosses=list.filter(s=>!info(s).shieldCarrier && info(s).boss);
+    const shields=shuffle(list.filter(s=>info(s).shieldCarrier && !info(s).boss))
+      .concat(list.filter(s=>info(s).shieldCarrier && info(s).boss));
+    const opening=Math.ceil(troops.length*.2);
+    let cursor=opening, lastBody, lastShield;
+    const convoy=[];
+    // Fit intervening troops only if both edge-to-edge limits hold.
+    for(const carrier of shields){
+      if(convoy.length){
+        const front=convoy[convoy.length-1], v=speed(front);
+        const bounds=radii(front,carrier,'shieldRadius');
+        const target=rollClearance(rules.shield,lastShield);
+        let best={units:[],gap:target,delay:(bounds+target)/v}, error=Infinity;
+        let elapsed=0, prev=front, gap=lastBody;
+        const units=[];
+        for(let j=cursor;j<troops.length;j++){
+          const unit=troops[j];
+          gap=rollClearance(rules.body,gap);
+          const delay=(radii(prev,unit,'radius')+gap)/speed(prev);
+          elapsed+=delay;
+          if(elapsed*v-bounds>=rules.shield[1])break;
+          units.push({...unit,delay});
+          prev=unit;
+          const endGap=rollClearance(rules.body,gap);
+          const end=(radii(unit,carrier,'radius')+endGap)/speed(unit);
+          const clear=(elapsed+end)*v-bounds;
+          if(clear>=rules.shield[0] && clear<=rules.shield[1] &&
+             !(Math.abs(clear-lastShield)<.02) && Math.abs(clear-target)<error){
+            best={units:units.slice(),gap:clear,delay:end,endGap};
+            error=Math.abs(clear-target);
+          }
+        }
+        cursor+=best.units.length;
+        convoy.push(...best.units);
+        carrier.delay=best.delay;
+        lastBody=best.endGap??lastBody;
+        lastShield=best.gap;
       }
-      lastCarrier=i;
+      convoy.push(carrier);
     }
-    s.at=at;
-    entrances.set(gate,{spawn:s,data});
-    spawns[i]=s;
-  });
+    const spare=troops.length-cursor;
+    const cut=shields.some(s=>info(s).boss) ? spare : Math.floor(Math.random()*(spare+1));
+    const plan=[...troops.slice(0,opening),...troops.slice(cursor,cursor+cut),...convoy,...troops.slice(cursor+cut),...bosses];
+    let at=.2+Math.random()*.35, previous;
+    for(const unit of plan){
+      if(unit.delay)at+=unit.delay;
+      else if(previous){
+        lastBody=rollClearance(rules.body,lastBody);
+        at+=(radii(previous,unit,'radius')+lastBody)/speed(previous);
+      }
+      spawns.push({type:unit.type,routeId:unit.routeId,at});
+      previous=unit;
+    }
+  }
 }
 // A route is a path, not an occupancy grid. Crossings and shared segments
 // must never throttle another unit, including when the leading unit is frozen.
@@ -287,7 +317,7 @@ function enemySpawnStrength(type) {
 function buildOrderedWaveSpawns(wave) {
   const entries = [];
   wave.groups.forEach(group => {
-    for (let index = 0; index < waveSpawnCount(group); index++) entries.push({ type: group.type, gap: group.gap || .45 });
+    for (let index = 0; index < baseWaveCount(group); index++) entries.push({ type: group.type, gap: group.gap || .45 });
   });
   const normal = entries.filter(entry => !ENEMIES[entry.type].special && !ENEMIES[entry.type].boss).sort((a, b) => enemySpawnStrength(a.type) - enemySpawnStrength(b.type));
   const special = entries.filter(entry => ENEMIES[entry.type].special && !ENEMIES[entry.type].boss);

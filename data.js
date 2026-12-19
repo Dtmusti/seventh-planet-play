@@ -5,6 +5,7 @@
  * game.js operasyonu bağlar; savaş simulation.js, görünüm renderer dosyalarındadır.
  */
 const GAME_DATA = {
+  spawnSpacing: { body: [.5,1], shield: [1.5,5] },
   activePlanet: "sarm",
   // Seçilen mod tüm gezegenlerin ortak tehdit eğrisine uygulanır.
   difficulties: {
@@ -531,6 +532,7 @@ const GAME_DATA = {
       infiniteGroups: { regular: "veinback", armored: "geodehorn", flying: "aquiferEel", minorBoss: "hollowwingPrime", majorBoss: "geodehornElder", shield: "mossram" },
     },
     mihsal: {
+      spawnMultiplier: 2,
       id: "mihsal",
       name: "Mihsal",
       cityName: "Yızlam Cumhuriyet Başkenti",
