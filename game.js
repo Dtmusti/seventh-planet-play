@@ -10,6 +10,7 @@ const ui = {
   speed: document.getElementById("speed-label"), pause: document.getElementById("pause-button"), speedDown: document.getElementById("speed-down"), speedUp: document.getElementById("speed-up"), speedToggle: document.getElementById("speed-toggle"),
   waveName: document.getElementById("wave-name"), waveDescription: document.getElementById("wave-description"),
   nextWaveTitle: document.getElementById("next-wave-title"), nextWaveCopy: document.getElementById("next-wave-copy"),
+  optionalRoute: document.getElementById("optional-route"),
   start: document.getElementById("start-wave"), quickFinishRoute: document.getElementById("finish-route-quick"), newOperation: document.getElementById("new-operation"), banner: document.getElementById("banner"),
   towerButtons: document.getElementById("tower-buttons"), selected: document.getElementById("selected-info"),
   cityButtons: document.getElementById("city-buttons"), perkSummary: document.getElementById("perk-summary"),
@@ -296,6 +297,7 @@ function makeOperationSnapshot() {
     },
     route: {
       path: path.map(cell => key(cell.q, cell.r)), parents: routeParents, junctions: [...routeJunctionKeys],
+      confirmedWave: state.routeConfirmedWave ?? null,
       choicePending: state.routeChoicePending, selections: state.routeSelections.map(cell => key(cell.q, cell.r)),
       anchor: state.routeAnchor ? key(state.routeAnchor.q, state.routeAnchor.r) : null,
       tip: state.routeTip ? key(state.routeTip.q, state.routeTip.r) : null,
@@ -338,6 +340,7 @@ function restoreGame(campaign = GameSave.load()) {
   if (!Number.isFinite(state.waveStartedAt) || state.waveStartedAt < 0) state.waveStartedAt = state.gameTime;
   path = route.path.map(cellKey => cellMap.get(cellKey)).filter(Boolean);
   routeParents = cloneSaveData(route.parents || {}); routeJunctionKeys = new Set(route.junctions || []); refreshRoute();
+  state.routeConfirmedWave = route.confirmedWave ?? null;
   state.routeChoicePending = Boolean(route.choicePending); state.routeSelections = (route.selections || []).map(cellKey => cellMap.get(cellKey)).filter(Boolean);
   state.routeAnchor = route.anchor ? cellMap.get(route.anchor) || null : null; state.routeTip = route.tip ? cellMap.get(route.tip) || null : null; state.routeSelectionParents = cloneSaveData(route.selectionParents || {});
   state.routeSelectionJunctions = cloneSaveData(route.selectionJunctions || []); state.routeSelectionGateLinks = cloneSaveData(route.selectionGateLinks || []); state.routeLimit = route.limit || 0;
@@ -957,6 +960,8 @@ function updateUI() {
   ui.start.disabled = Boolean(window.SARM_DEMO && state.completed) || state.active || state.pausedForChoice || state.pausedForReward || state.routeChoicePending || state.lootChests.length > 0 || state.health <= 0 || state.gameOver;
   ui.start.textContent = window.SARM_DEMO && state.completed ? "Demo tamamlandı" : state.active ? "Dalga Sürüyor" : inInfiniteMode() ? `Sonsuz Dalga ${state.wave - WAVES.length + 1} Başlat` : `Dalga ${state.wave + 1} Başlat`;
   const hasRouteSelection = state.routeSelections.length > 0 || state.routeSelectionGateLinks.length > 0;
+  ui.optionalRoute.classList.toggle("hidden", !canEditInfiniteRoute());
+  ui.optionalRoute.textContent = state.routeChoicePending ? "Yol Seçimini Atla" : "Yol Ekle";
   ui.quickFinishRoute.classList.toggle("hidden", !state.routeChoicePending);
   ui.quickFinishRoute.disabled = !hasRouteSelection;
   ui.quickFinishRoute.textContent = state.routeLimit === Infinity ? "Yolu Onayla ve Teste Başla" : `Yolu Onayla${hasRouteSelection ? ` · ${state.routeSelections.length} hücre` : ""}`;
@@ -1507,18 +1512,46 @@ function completeWave() {
   }
   if (ROUTE_TEST_MODE) beginRouteChoice(Infinity, true);
   else {
-    const schedule = PLANET.route.selectionSchedule;
-    // İlk üç dalga bitiminde rota her seferinde altı hücre büyür. Böylece oyuncu
-    // savunma alanını kulelerle kapatmadan önce uzun vadeli hattını güvenle kurar.
-    const routeLimit = state.wave <= schedule.earlyWaveCount
-      ? schedule.earlyWaveCells
-      : state.wave % 6 === 0 ? schedule.everySixWaves
-        : state.wave % 3 === 0 ? schedule.everyThreeWaves
-          : schedule.defaultWaveCells;
-    if (routeLimit) beginRouteChoice(routeLimit); else continuePreparation();
+    const limit = routeBudget();
+    if (limit && !inInfiniteMode()) beginRouteChoice(limit);
+    else continuePreparation();
   }
   queueBannerChoice();
   updateUI(); saveGame();
+}
+
+function routeBudget() {
+  const schedule = PLANET.route.selectionSchedule;
+  // İlk üç dalga bitiminde rota her seferinde altı hücre büyür. Böylece oyuncu
+  // savunma alanını kulelerle kapatmadan önce uzun vadeli hattını güvenle kurar.
+  return state.wave <= schedule.earlyWaveCount
+    ? schedule.earlyWaveCells
+    : state.wave % 6 === 0 ? schedule.everySixWaves
+      : state.wave % 3 === 0 ? schedule.everyThreeWaves
+        : schedule.defaultWaveCells;
+}
+
+function canEditInfiniteRoute() {
+  return inInfiniteMode() && !ROUTE_TEST_MODE && !window.SARM_DEMO &&
+    !state.active && !state.gameOver && state.health > 0 &&
+    !state.pausedForChoice && !state.pausedForReward &&
+    state.routeConfirmedWave !== state.wave && enemyPaths.length > 0;
+}
+
+function clearRouteDraft(state, ui) {
+  state.routeSelections = []; state.routeSelectionParents = {}; state.routeSelectionJunctions = []; state.routeSelectionGateLinks = []; state.routeAnchor = null; state.routeTip = null; state.routeChoicePending = false; ui.routeModal.classList.add("hidden"); ui.routeReminder.classList.add("hidden");
+}
+
+function toggleInfiniteRoute() {
+  if (!canEditInfiniteRoute()) return;
+  if (state.routeChoicePending) {
+    clearRouteDraft(state, ui);
+    setBanner("Mevcut yol korundu. Hazır olduğunda dalgayı başlatabilirsin.");
+  } else {
+    beginRouteChoice(routeBudget());
+  }
+  updateUI();
+  saveGame();
 }
 
 function continuePreparation() {
@@ -1574,6 +1607,10 @@ function showRouteChoiceUi() {
   ui.routeTitle.textContent = unlimited ? "Deney modu: sınırsız yol hücresi seç" : `${state.routeLimit} yeni yol hücresi seç`;
   const multiRoute = (PLANET.route.initialRoutes || 1) > 1;
   ui.routeCopy.textContent = unlimited ? "İstediğin kadar hücre seçebilirsin. İstediğin açık rota ucuna komşu boş hücreye doğrudan tıklayarak hattı uzat; bitince Yolu Onayla'ya bas. Son mor hücreyi sağ tıkla geri alabilirsin." : multiRoute ? "Hücre hakkın tüm açık rotalar arasında ortaktır. En az bir hücre seçip hemen onaylayabilirsin; kullanılmayan haklar kaybolur. İstediğin açık rota ucuna komşu boş hücreye doğrudan tıklayarak hattı uzatabilirsin. Son mor hücreyi sağ tıkla geri alabilirsin." : "En az bir hücre seçip hemen onaylayabilirsin; kullanılmayan haklar kaybolur. Son yol ucuna komşu boş hücreye doğrudan tıklayarak devam et. Son mor hücreyi sağ tıkla geri alabilirsin.";
+  if (canEditInfiniteRoute()) {
+    ui.routeTitle.textContent = "Yol Ekle · En fazla " + state.routeLimit + " karo";
+    ui.routeCopy.textContent = "Yeni yolu onayla veya Yol Seçimini Atla ile değişiklikleri iptal et. Son mor karoyu sağ tıkla geri alabilirsin.";
+  }
   ui.routeCount.textContent = unlimited ? `${state.routeSelections.length} hücre seçildi` : `${state.routeSelections.length} / ${state.routeLimit} seçildi`;
   ui.finishRoute.textContent = unlimited ? "Yolu Onayla ve Teste Başla" : "Yolu Onayla";
   ui.routeModal.classList.remove("hidden");
@@ -1707,7 +1744,9 @@ function createRouteEditor({state, path, pathKeys, routeParents, routeJunctionKe
     state.routeSelectionJunctions.forEach(link => connect(link.childKey, link.parentKey));
     state.routeSelectionJunctions.forEach(link => { routeJunctionKeys.add(link.childKey); routeJunctionKeys.add(link.parentKey); });
     state.routeSelectionGateLinks.forEach(link => connect(link.gateKey, link.parentKey));
-    refreshRoute(); state.routeSelections = []; state.routeSelectionParents = {}; state.routeSelectionJunctions = []; state.routeSelectionGateLinks = []; state.routeAnchor = null; state.routeTip = null; state.routeChoicePending = false; ui.routeModal.classList.add("hidden"); ui.routeReminder.classList.add("hidden");
+    refreshRoute();
+    state.routeConfirmedWave = state.wave;
+    clearRouteDraft(state, ui);
     setBanner(`Savunma ağı onaylandı: ${path.length} yol hücresi, ${countPaths()} aktif saldırı hattı. Her hat sonraki dalgada kullanılacak.`); continuePreparation(); updateUI(); saveGame();
   }
   return {tryRouteCell, undoLatestPendingRouteCell, finishRouteChoice};
@@ -1742,6 +1781,7 @@ function resetRun(preserveResources = false, keepDepot = false) {
   state.credits = saved.credits; state.iron = saved.iron; state.sarmit = saved.sarmit; state.health = PLANET.city.maxHealth; state.wave = 0; state.active = false;
   state.selectedTower = null; state.selectedBuilding = null; state.focusedTower = null; state.hoverTower = null; state.selectedEnemy = null; state.aimPoint = null; state.terrainScan = null; state.buildPreviewPoint = null; state.buildingPreviewPoint = null; state.upgradePreviewTower = null; state.copiedTowerConfig = null; state.pendingCenter = null; state.pendingTower = null;
   state.resonance = 0; state.maxResonance = PLANET.hero.baseResonance; state.shockLevel = 1; state.ignitionLevel = 1; state.towers = []; state.enemies = []; state.projectiles = []; state.spawns = []; state.effects = [];
+  state.routeConfirmedWave = null;
   state.upgradePrompted = false; state.pausedForChoice = false; state.pausedForReward = false; state.routeChoicePending = false; state.completed = false; state.manualPaused = false; state.gameOver = false; state.labWarningAcknowledged = false; state.autoUpgradeSequence = 0;
   state.buildings = Object.fromEntries(Object.keys(CITY_BUILDINGS).map(id => [id, 0])); state.buildingCells = {}; if (keepDepot) { state.buildings.depot = 1; if (depotCell) state.buildingCells.depot = depotCell; }
   state.perks = {}; state.banners = {}; state.bannerMilestones = []; state.pendingBannerChoices = []; state.lootChests = []; state.marketTrades = {}; state.routeSelections = []; state.routeAnchor = null; state.routeTip = null; state.routeSelectionParents = {}; state.routeSelectionJunctions = []; state.routeSelectionGateLinks = []; state.routeLimit = 0; state.research = null; state.researches = {}; state.resourceCenters = {}; state.outpostOrder = []; state.camera = { x: 0, y: 0 }; state.zoom = 1; state.speedIndex = 0;
@@ -2095,6 +2135,7 @@ ui.cancelTowerBuild.onclick=()=>{ state.pendingTower = null; ui.towerBuildModal.
 ui.confirmCenter.onclick=()=>buyResourceCenter();
 ui.cancelCenter.onclick=()=>{ state.pendingCenter = null; ui.centerModal.classList.add("hidden"); };
 ui.finishRoute.onclick=finishRouteChoice;
+ui.optionalRoute.onclick = toggleInfiniteRoute;
 ui.quickFinishRoute.onclick=finishRouteChoice;
 bindReliableAction(ui.lootButton, openLootChest);
 ui.labReminderGo.onclick=()=>{ hideLabReminder(); openLab(); };
