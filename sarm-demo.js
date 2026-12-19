@@ -6,95 +6,37 @@
       const link = document.createElement('a');
       link.href = 'index.html?planet=sarm&demo=3d';
       link.className = 'menu-demo-link';
-      link.textContent = 'Sarm 3B demosunu dene ↗';
+      link.textContent = 'Sarm 3B · 5 dalga ↗';
       play.insertAdjacentElement('afterend', link);
     }
     return;
   }
   const demo = GAME_DATA.demos.sarm3d;
   document.title = 'SEVENTH PLANET — Sarm 3B Demo';
-  document.querySelector('.topbar h1').textContent = 'Sarm · İlk Savunma';
+  document.querySelector('.topbar h1').textContent = 'Sarm · 3B · İlk 5 dalga';
   document.querySelector('.topbar .eyebrow').textContent = 'SEVENTH PLANET / 3B OYNANIŞ DEMOSU';
-  document.querySelector('.app-shell > footer').textContent = 'Bilgisayar ve mobil için ilk görsel deneme. Demo kaydı kampanyandan ayrıdır.';
-  const column = document.querySelector('.battlefield-column');
   const wrap = document.querySelector('.battlefield-wrap');
-  const intro = document.createElement('section');
-  intro.className = 'demo-stage-head';
-  intro.innerHTML = '<div><span class="demo-live-dot"></span><strong>Kızıl Kubbe / Savunma Sektörü 01</strong><p>Hazır savunmanı incele, kule ekle ve üç saldırıyı durdur.</p></div><a href="index.html">Ana menü ↗</a>';
-  column.prepend(intro);
-  const dock = document.createElement('section');
-  dock.className = 'demo-control-dock';
-  dock.setAttribute('aria-label', 'Demo savaş kontrolleri');
-  dock.append(ui.start, ui.pause, document.querySelector('.speed-stat'), ui.newOperation);
-  wrap.insertAdjacentElement('afterend', dock);
-  ui.newOperation.textContent = 'Demoyu yeniden başlat';
-  ui.pause.textContent = 'Duraklat / Devam';
-  const tools = document.createElement('div');
-  tools.className = 'demo-camera-tools';
-  tools.innerHTML = '<button type="button" data-camera="out" aria-label="Uzaklaştır">−</button><button type="button" data-camera="home" aria-label="Kamerayı ortala">⌖</button><button type="button" data-camera="in" aria-label="Yakınlaştır">+</button>';
-  wrap.append(tools);
-  tools.addEventListener('click', event => {
-    const action = event.target.dataset.camera;
-    if (!action) return;
-    if (action === 'home') { state.camera = { x: 0, y: 0 }; state.zoom = 1; }
-    else state.zoom = Math.max(.5, Math.min(1.7, state.zoom * (action === 'in' ? 1.15 : 1 / 1.15)));
-    saveGame();
-  });
+  document.querySelector('.app-shell > footer').textContent = 'Sarm’ın ilk beş dalgası · Demo ilerlemesi bu cihazda ayrı kaydedilir.';
   const status = document.createElement('div');
   status.id = 'demo-render-status'; status.className = 'demo-render-status'; status.setAttribute('role', 'status');
   status.textContent = '3B sahne hazırlanıyor…'; wrap.append(status);
-  const help = document.createElement('p'); help.className = 'demo-map-help';
-  help.textContent = 'Bir kuleye dokun: incele / yükselt · Sürükle: haritayı kaydır · İki parmak: yakınlaştır';
-  dock.insertAdjacentElement('afterend', help);
   const completion = document.createElement('section');
   completion.id = 'demo-completion'; completion.className = 'demo-completion hidden';
   completion.setAttribute('role', 'dialog'); completion.setAttribute('aria-modal', 'true');
   completion.setAttribute('aria-label', 'Sarm demo sonucu');
-  completion.innerHTML = '<div><p class="eyebrow">SAVUNMA TAMAMLANDI</p><h2>Kızıl Kubbe ayakta.</h2><p>İlk 3B Sarm denemesi tamamlandı. Sonraki aşama, görsel tarzı ve gerçek cihaz performansını değerlendirmek.</p><button id="demo-replay" type="button">Tekrar oyna</button><a href="index.html">Ana menüye dön</a></div>';
+  completion.innerHTML = '<div><p class="eyebrow">SAVUNMA TAMAMLANDI</p><h2>Kızıl Kubbe ayakta.</h2><p>Beş dalgayı da durdurdun. Şehir güvende.</p><button id="demo-replay" type="button">Tekrar oyna</button><a href="index.html">Ana menüye dön</a></div>';
   wrap.append(completion);
-  function seedDemo() {
-    path = demo.fixedPath.map(([q, r]) => cellMap.get(key(q, r)));
-    routeParents = {};
-    path.forEach((cell, index) => { routeParents[key(cell.q, cell.r)] = index ? key(path[index - 1].q, path[index - 1].r) : null; });
-    routeJunctionKeys = new Set(); refreshRoute();
-    state.towers = demo.initialTowers.map(entry => {
-      const cell = cellMap.get(key(entry.q, entry.r));
-      return { x: cell.x, y: cell.y, cell: key(cell.q, cell.r), type: entry.type, constructionCost: { ...TOWER_TYPES[entry.type].cost }, terrainBonus: activeTerrainBonus(cell), cooldown: .1, buff: 0, level: entry.level, priorities: ['nearest', 'random', 'random'], autoUpgrade: false, autoUpgradeOrder: null, focusFire: true, focusTarget: null };
-    });
-    state.focusedTower = null;
-    state.camera = { x: 0, y: 0 }; state.zoom = 1;
-    setBanner('Savunman hazır. Kulelerini incele, ardından ilk dalgayı başlat.');
-    updateUI(); saveGame();
-  }
   function showCompletion() {
-    state.lootChests = [];
-    ui.rewardModal.classList.add('hidden');
     completion.classList.remove('hidden');
-    ui.start.disabled = true; saveGame();
-    document.getElementById('demo-replay').focus({ preventScroll: true });
+    ui.start.disabled = true;
   }
-  let lastReset = -Infinity;
-  function restart(event) {
-    if (event) { event.preventDefault(); event.stopImmediatePropagation(); }
-    if (performance.now() - lastReset < 350) return;
-    lastReset = performance.now();
+  function restart() {
     completion.classList.add('hidden');
-    ui.gameOverModal.classList.add('hidden');
-    ui.rewardModal.classList.add('hidden');
-    ui.modal.classList.add('hidden');
-    resetRun(); seedDemo();
+    resetRun(false, false);
   }
-  ui.newOperation.addEventListener('pointerup', restart, true);
-  ui.newOperation.addEventListener('click', restart, true);
-  document.getElementById('demo-replay').addEventListener('click', restart);
+  document.getElementById('demo-replay').onclick = restart;
   window.addEventListener('sarm-demo-complete', showCompletion);
-  // The defeat panel's normal continue action also starts this exact demo layout.
-  ui.continueRun.addEventListener('click', restart, true);
-  if (!restoredOperation) seedDemo();
-  else if (state.completed) showCompletion();
-  ui.mission.textContent = 'Üç dalga, üç kule türü. Kara ve hava tehdidini karşıla; finalde Aurex Alpha’yı durdur.';
-  document.querySelector('.build-panel > h3').textContent = 'Mira Saren / Komutan';
-  document.querySelector('.build-panel > .muted').textContent = 'Yetenek seç, sonra haritada bir hücreye dokun.';
+  if (state.completed) showCompletion();
   // Keep the same game commands for touch; intercept only a two-finger gesture.
   const fingers = new Map(); let pinchDistance = 0, pinching = false;
   canvas.addEventListener('pointerdown', event => {
@@ -131,9 +73,31 @@
   document.addEventListener('visibilitychange', visibilityPause);
   window.SarmDemo = { restart: () => restart(), definition: demo };
   window.Sarm3DReady = false;
+  // Orthographic projection is affine on the board. Use the same transform for
+  // campaign markings and the inverse ray used by the WebGL input handler.
+  function paintGround(project) {
+    const rect = canvas.getBoundingClientRect();
+    const a = project(0,0), b = project(100,0), c = project(0,100);
+    drawBackground();
+    ctx.save();
+    ctx.scale(canvas.width / rect.width, canvas.height / rect.height);
+    ctx.transform((b.x-a.x)/100,(b.y-a.y)/100,(c.x-a.x)/100,(c.y-a.y)/100,a.x-rect.left,a.y-rect.top);
+    drawMap(); drawTerrainSignals(); drawLavaVisuals(); drawOutpostPoisonZones();
+    drawCity(); drawCityBuildingPreview(); drawOutpostRange(); drawUpgradePreview();
+    for (const enemy of state.enemies) {
+      if (enemy.dead) continue;
+      if (enemy.air) drawFlightShadow(enemy);
+      if (enemy.healer) {
+        ctx.save(); ctx.translate(enemy.x,enemyVisualY(enemy));
+        drawHealingAura(enemy, enemyVisualRadius(enemy)); ctx.restore();
+      }
+    }
+    drawShields(); drawLootChests(); drawGammaAuraRings();
+    ctx.restore();
+  }
   async function load3D() {
     try {
-      const view = await window.Sarm3D.create(canvas);
+      const view = await window.Sarm3D.create(canvas, paintGround);
       let sampleAt = performance.now(), frames = 0;
       const render = view.render.bind(view);
       view.render = frame => {

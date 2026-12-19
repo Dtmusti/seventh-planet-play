@@ -1,7 +1,7 @@
 /* Tarayıcı depolaması için küçük ve güvenli arayüz. Yerel dosya kısıtlarında
  * depolama kullanılamazsa oyun yine normal şekilde çalışmaya devam eder. */
 const GameSave = {
-  key: window.SARM_DEMO ? "seventh-planet-sarm-3d-demo-v1" : "seventh-planet-sarm-save-v1",
+  key: window.SARM_DEMO ? "seventh-planet-sarm-3d-demo-v2" : "seventh-planet-sarm-save-v1",
   load() {
     try {
       const raw = window.localStorage.getItem(this.key);

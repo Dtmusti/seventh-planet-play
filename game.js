@@ -41,7 +41,7 @@ const ui = {
   campaignButton: document.getElementById("campaign-button"), campaignModal: document.getElementById("campaign-modal"), closeCampaign: document.getElementById("close-campaign"), campaignSummary: document.getElementById("campaign-summary"), campaignMap: document.getElementById("campaign-map"), campaignActTitle: document.getElementById("campaign-act-title"), campaignActCopy: document.getElementById("campaign-act-copy"), campaignWaveTrack: document.getElementById("campaign-wave-track"), difficultyOptions: document.getElementById("difficulty-options"), difficultyNote: document.getElementById("difficulty-note"),
 };
 
-const requestedPlanetParam = new URLSearchParams(window.location.search).get("planet");
+const requestedPlanetParam = window.SARM_DEMO ? "sarm" : new URLSearchParams(window.location.search).get("planet");
 const DIFFICULTY_MODES = GAME_DATA.difficulties || {};
 const DEFAULT_DIFFICULTY_ID = "normal";
 const requestedDifficultyParam = new URLSearchParams(window.location.search).get("difficulty");
@@ -88,19 +88,9 @@ function resolvePlanet(id) {
   };
 }
 const baseResolvedPlanet = resolvePlanet(requestedPlanetId);
-const demoDefinition = window.SARM_DEMO ? GAME_DATA.demos?.sarm3d : null;
-// A demo overlays explicit content data; the six campaign definitions stay intact.
-const PLANET = demoDefinition ? {
-  ...baseResolvedPlanet,
-  startingResources: { ...baseResolvedPlanet.startingResources, ...(demoDefinition.startingResources || {}) },
-  map: { ...baseResolvedPlanet.map, ...demoDefinition.map, palette: { ...baseResolvedPlanet.map.palette, ...(demoDefinition.map?.palette || {}) } },
-  route: { ...baseResolvedPlanet.route, ...demoDefinition.route },
-  economy: { ...baseResolvedPlanet.economy, resourceCenters: { ...baseResolvedPlanet.economy.resourceCenters, total: 0, types: { credit: 0, iron: 0, sarmit: 0, outpost: 0 } } },
-  towers: Object.fromEntries(demoDefinition.towerIds.map(id => [id, baseResolvedPlanet.towers[id]])),
-  waves: demoDefinition.waves,
-  enemies: { ...baseResolvedPlanet.enemies, ...Object.fromEntries(Object.entries(demoDefinition.enemyOverrides || {}).map(([id, override]) => [id, { ...baseResolvedPlanet.enemies[id], ...override }])) },
-  enemyTuning: demoDefinition.enemyTuning || baseResolvedPlanet.enemyTuning,
-} : baseResolvedPlanet;
+// Keep the complete campaign schedule for boss scaling and spawn probabilities.
+const PLANET = baseResolvedPlanet;
+const demoLimit = window.SARM_DEMO ? GAME_DATA.demos.sarm3d.waveLimit : null;
 const LOCAL_RESOURCE = {
   name: PLANET.localResource || "Yerel Kaynak",
   icon: PLANET.localResourceVisual?.icon || "◆",
@@ -368,7 +358,8 @@ function restoreGame(campaign = GameSave.load()) {
   state.pendingTower = null; state.pendingCenter = null; state.buildPreviewPoint = null; state.buildingPreviewPoint = null; state.upgradePreviewTower = null; state.mapDrag = null; state.skipCanvasClickUntil = 0; state.lastTime = 0;
   // Eski altı dalgalık sürüm tamamlanmış görünse bile yeni 18 dalgalık Sarm
   // harekâtında kaldığı dalgadan devam etsin.
-  if (state.completed && state.wave < WAVES.length) state.completed = false;
+  if (demoLimit) state.completed = state.wave >= demoLimit;
+  else if (state.completed && state.wave < WAVES.length) state.completed = false;
   // Eski kayıtlarda kampanya bayrağı bulunmasa bile 18. dalgayı aşan bir
   // operasyon, Sarm harekâtını tamamlamış sayılır.
   if (state.wave >= WAVES.length) state.completed = true;
@@ -952,10 +943,10 @@ function updateUI() {
   const income = nextIncome(); ui.creditIncome.textContent = `+${income.credits} / dalga · Maks: ∞`; ui.ironIncome.textContent = `+${income.iron} / dalga · Maks: ∞`; ui.sarmitIncome.textContent = `+${income.sarmit} / dalga · Maks: ∞`;
   ui.city.textContent = `${state.health} / ${PLANET.city.maxHealth}`;
   ui.speed.textContent = `${state.speedStages[state.speedIndex]}x${state.manualPaused ? " · DURDU" : ""}`;
-  const label = window.SARM_DEMO && state.completed ? "Tamamlandı" : inInfiniteMode() ? `∞ ${state.wave - WAVES.length + 1}` : `${state.wave + 1} / ${WAVES.length}`;
+  const label = window.SARM_DEMO && state.completed ? "Tamamlandı" : inInfiniteMode() ? `∞ ${state.wave - WAVES.length + 1}` : `${state.wave + 1} / ${demoLimit || WAVES.length}`;
   ui.wave.textContent = state.active ? label : label;
   ui.resonance.textContent = `Komuta Rezonansı: ${state.resonance} / ${state.maxResonance}`;
-  const wave = window.SARM_DEMO && state.completed ? WAVES[WAVES.length - 1] : getWave();
+  const wave = window.SARM_DEMO && state.completed ? WAVES[demoLimit - 1] : getWave();
   ui.waveName.textContent = window.SARM_DEMO && state.completed ? "Sarm demosu tamamlandı" : wave.title; ui.waveDescription.textContent = wave.desc; ui.nextWaveTitle.textContent = wave.title; ui.nextWaveCopy.textContent = upcomingWaveText(wave);
   ui.start.disabled = Boolean(window.SARM_DEMO && state.completed) || state.active || state.pausedForChoice || state.pausedForReward || state.routeChoicePending || state.lootChests.length > 0 || state.health <= 0 || state.gameOver;
   ui.start.textContent = window.SARM_DEMO && state.completed ? "Demo tamamlandı" : state.active ? "Dalga Sürüyor" : inInfiniteMode() ? `Sonsuz Dalga ${state.wave - WAVES.length + 1} Başlat` : `Dalga ${state.wave + 1} Başlat`;
@@ -1451,7 +1442,7 @@ function setBanner(text) { ui.banner.textContent = text; }
 function showLabReminder() { ui.labReminder.classList.remove("hidden"); }
 function hideLabReminder() { ui.labReminder.classList.add("hidden"); }
 function startWave(skipLabReminder = false) {
-  if (window.SARM_DEMO && state.completed) return;
+  if (demoLimit && state.wave >= demoLimit) return;
   if (state.active || state.pausedForChoice || state.gameOver) return;
   if (state.lootChests.length) return setBanner("Yeni dalga için önce tüm ganimet sandıklarını açmalısın.");
   if (state.wave === 0 && !initialRouteNetworkReady()) return setBanner(`${PLANET.route.initialRoutes || 1} başlangıç saldırı hattı kurulamadı. Yeni Operasyon ile güvenli bir ağ oluşturmayı yeniden dene.`);
@@ -1491,12 +1482,10 @@ function completeWave() {
   setBanner(`Dalga temizlendi: +${credits} kredi, +${iron} demir.${upgradeNotice}`);
   state.wave++;
   state.labWarningAcknowledged = false;
-  if (window.SARM_DEMO) {
-    if (state.wave >= WAVES.length) {
-      state.completed = true;
-      setBanner("Sarm 3B denemesi tamamlandı. Savunma hattı korundu.");
-      window.dispatchEvent(new CustomEvent("sarm-demo-complete"));
-    }
+  if (demoLimit && state.wave >= demoLimit) {
+    state.completed = true;
+    setBanner("Sarm 3B denemesi tamamlandı. Savunma hattı korundu.");
+    window.dispatchEvent(new CustomEvent("sarm-demo-complete"));
     updateUI(); saveGame();
     return;
   }

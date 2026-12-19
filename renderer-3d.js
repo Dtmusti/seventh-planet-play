@@ -1,11 +1,11 @@
 /* Sarm's optional WebGL presentation. It consumes copied frames and never owns
  * combat timers, input state, campaign data or saves. The host supplies the RAF. */
 (() => {
-  async function create(inputCanvas) {
+  async function create(inputCanvas, paintGround) {
     const THREE = await import("./vendor/three.module.js");
     const container = inputCanvas.parentElement;
     const smallScreen = Math.min(window.innerWidth, window.innerHeight) < 700;
-    const webgl = new THREE.WebGLRenderer({ antialias: !smallScreen, alpha: false, powerPreference: "high-performance" });
+    const webgl = new THREE.WebGLRenderer({ antialias: !smallScreen, alpha: true, powerPreference: "high-performance" });
     webgl.domElement.className = "sarm-three-canvas";
     webgl.domElement.setAttribute("aria-hidden", "true");
     Object.assign(webgl.domElement.style, { position: "absolute", inset: "0", width: "100%", height: "100%", pointerEvents: "none" });
@@ -17,7 +17,7 @@
     webgl.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(webgl.domElement);
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color("#080f1c");
+    scene.background = null;
     scene.fog = new THREE.FogExp2("#101724", .012);
     const camera = new THREE.OrthographicCamera(-25, 25, 18, -18, .1, 150);
     const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2();
@@ -25,11 +25,11 @@
     const yAxis = new THREE.Vector3(0, 1, 0), dummy = new THREE.Object3D();
     const materialCache = new Map(), geometryCache = new Map(), disposableMaterials = new Set();
     const towers = new Map(), enemies = new Map(), dying = new Map(), enemyPool = new Map();
-    const terrainGroup = new THREE.Group(), cityGroup = new THREE.Group(), decoration = new THREE.Group();
+    const cityGroup = new THREE.Group();
     const modelGroup = new THREE.Group(), effectGroup = new THREE.Group();
-    scene.add(terrainGroup, decoration, cityGroup, modelGroup, effectGroup);
+    scene.add(cityGroup, modelGroup, effectGroup);
     const stats = { fps: 0, drawCalls: 0, triangles: 0, entities: 0 };
-    let currentFrame = null, terrainSignature = "", width = 0, height = 0, disposed = false;
+    let currentFrame = null, width = 0, height = 0, disposed = false;
     let sampleTime = performance.now(), sampleFrames = 0;
     const rand = seed => { const value = Math.sin(seed * 127.1 + 78.233) * 43758.5453; return value - Math.floor(value); };
     const geom = (name, createGeometry) => {
@@ -49,12 +49,26 @@
       object.position.set(...position); object.scale.set(...scale);
       object.castShadow = shadow; object.receiveShadow = shadow; parent.add(object); return object;
     }
-    const cylinder = geom("cylinder", () => new THREE.CylinderGeometry(1, 1, 1, 8));
+    const cylinder = geom("cylinder", () => new THREE.CylinderGeometry(1, 1, 1, 32));
     const hex = geom("hex", () => new THREE.CylinderGeometry(1, 1, 1, 6));
-    const box = geom("box", () => new THREE.BoxGeometry(1, 1, 1));
-    const sphere = geom("sphere", () => new THREE.SphereGeometry(1, 12, 8));
-    const crystal = geom("crystal", () => new THREE.OctahedronGeometry(1, 0));
-    const shell = geom("shell", () => new THREE.DodecahedronGeometry(1, 0));
+    function roundedBlock() {
+      const geometry = new THREE.BoxGeometry(1, 1, 1, 6, 6, 6);
+      const { position, normal } = geometry.attributes;
+      const point = new THREE.Vector3(), core = new THREE.Vector3();
+      for (let i = 0; i < position.count; i++) {
+        point.fromBufferAttribute(position, i);
+        core.copy(point).clampScalar(-.31, .31);
+        point.sub(core).normalize();
+        normal.setXYZ(i, point.x, point.y, point.z);
+        point.multiplyScalar(.19).add(core);
+        position.setXYZ(i, point.x, point.y, point.z);
+      }
+      return geometry;
+    }
+    const box = geom("box", () => roundedBlock());
+    const sphere = geom("sphere", () => new THREE.SphereGeometry(1, 24, 16));
+    const crystal = geom("crystal", () => new THREE.SphereGeometry(1, 20, 14));
+    const shell = geom("shell", () => sphere);
     const torus = geom("torus", () => new THREE.TorusGeometry(1, .023, 5, 48));
     const plane = geom("plane", () => new THREE.PlaneGeometry(1, 1));
     const dark = material("#182431", { metalness: .75, roughness: .35 });
@@ -74,39 +88,12 @@
       const object = mesh(parent, torus, mat, [0, y, 0], [radius, radius, radius], false);
       object.rotation.x = Math.PI / 2; return object;
     }
-    // One draw call for the distant star field and one for all perimeter rocks.
-    const starPositions = [];
-    for (let index = 0; index < 300; index++) starPositions.push((rand(index * 3 + 1) - .5) * 130, 10 + rand(index * 3 + 2) * 58, (rand(index * 3 + 3) - .5) * 130);
-    const starsGeometry = geom("stars", () => new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(starPositions, 3)));
-    const starsMaterial = new THREE.PointsMaterial({ color: "#a9cddd", size: .1, sizeAttenuation: true, transparent: true, opacity: .65 });
-    disposableMaterials.add(starsMaterial); const stars = new THREE.Points(starsGeometry, starsMaterial); decoration.add(stars);
-    const ground = mesh(decoration, cylinder, material("#231e20", { roughness: .95, metalness: .1 }), [0, -1.25, 0], [18.5, .65, 18.5]);
-    mesh(decoration, hex, material("#2b2628", { roughness: .9 }), [0, -.75, 0], [17.8, .7, 17.8]);
-    const rockCount = 78;
-    const rocks = new THREE.InstancedMesh(shell, material("#633d32", { roughness: 1, metalness: .05 }), rockCount);
-    for (let index = 0; index < rockCount; index++) {
-      const angle = index / rockCount * Math.PI * 2, radius = 17 + rand(index + 17) * 2.6, scale = .25 + rand(index + 9) * .85;
-      dummy.position.set(Math.cos(angle) * radius, -.55 + scale * .25, Math.sin(angle) * radius);
-      dummy.rotation.set(rand(index + 4), rand(index + 5) * Math.PI, rand(index + 6));
-      dummy.scale.set(scale, scale * (.7 + rand(index + 7)), scale * 1.3); dummy.updateMatrix(); rocks.setMatrixAt(index, dummy.matrix);
-    }
-    rocks.castShadow = true; rocks.receiveShadow = true; decoration.add(rocks);
-    const cityBase = mesh(cityGroup, hex, dark, [0, .1, 0], [2.5, .26, 2.5]);
-    ring(cityGroup, 2.7, "#49c7da", .11, .9); ring(cityGroup, 2.9, "#24404b", .07, .8);
     const cityDomeGeometry = geom("dome", () => new THREE.SphereGeometry(3.05, 32, 18, 0, Math.PI * 2, 0, Math.PI / 2));
     const domeMaterial = new THREE.MeshPhysicalMaterial({ color: "#72ddeb", emissive: "#167185", emissiveIntensity: .3, metalness: .1, roughness: .15, transparent: true, opacity: .13, side: THREE.DoubleSide, depthWrite: false });
     disposableMaterials.add(domeMaterial); mesh(cityGroup, cityDomeGeometry, domeMaterial, [0, .12, 0], [1, 1, 1], false);
-    const domeRibs = geom("dome-ribs", () => new THREE.EdgesGeometry(new THREE.SphereGeometry(3.07, 12, 5, 0, Math.PI * 2, 0, Math.PI / 2), 22));
-    const ribsMaterial = new THREE.LineBasicMaterial({ color: "#6de3ed", transparent: true, opacity: .17 }); disposableMaterials.add(ribsMaterial);
-    const ribs = new THREE.LineSegments(domeRibs, ribsMaterial); ribs.position.y = .13; cityGroup.add(ribs);
-    mesh(cityGroup, hex, metal, [0, .65, 0], [.46, 1.1, .46]);
-    mesh(cityGroup, hex, white, [0, 1.38, 0], [.29, .6, .29]);
+    mesh(cityGroup, cylinder, metal, [0, .65, 0], [.46, 1.1, .46]);
+    mesh(cityGroup, cylinder, white, [0, 1.38, 0], [.29, .6, .29]);
     mesh(cityGroup, cylinder, cyan, [0, 1.9, 0], [.08, .5, .08]);
-    for (let index = 0; index < 6; index++) {
-      const angle = index * Math.PI / 3, x = Math.cos(angle) * 1.4, z = Math.sin(angle) * 1.4, h = .45 + rand(index + 70) * .7;
-      mesh(cityGroup, box, index % 2 ? metal : white, [x, h / 2 + .22, z], [.46, h, .58]);
-      mesh(cityGroup, box, cyan, [x, h + .24, z], [.32, .035, .38], false);
-    }
     const cityBeacon = mesh(cityGroup, sphere, cyan, [0, 2.21, 0], [.12, .12, .12], false);
     function healthBar(parent, y, length = 1.1) {
       const group = new THREE.Group(); group.position.y = y; parent.add(group);
@@ -119,47 +106,11 @@
       return new THREE.Vector3((x - currentFrame.origin.x) / currentFrame.cellSize, 0, (y - currentFrame.origin.y) / currentFrame.cellSize);
     }
     function logical(world) { return { x: world.x * currentFrame.cellSize + currentFrame.origin.x, y: world.z * currentFrame.cellSize + currentFrame.origin.y }; }
-    function buildTerrain(frame) {
-      const signature = frame.cells.map(cell => `${cell.q},${cell.r}:${+cell.path}${+cell.city}${+cell.pending}`).join("|") + JSON.stringify(frame.routeLinks);
-      if (signature === terrainSignature) return;
-      terrainSignature = signature;
-      while (terrainGroup.children.length) {
-        const child = terrainGroup.children[0]; terrainGroup.remove(child); child.dispose?.();
-      }
-      const groups = [frame.cells.filter(cell => !cell.path && !cell.city), frame.cells.filter(cell => cell.path), frame.cells.filter(cell => cell.city)];
-      const materials = [material("#6e4d3d", { roughness: .95, metalness: .1 }), material("#915233", { emissive: "#b34410", emissiveIntensity: .22, roughness: .75 }), material("#354c54", { emissive: "#194c5d", emissiveIntensity: .4 })];
-      const rim = new THREE.InstancedMesh(hex, material("#1c252d", { metalness: .55 }), frame.cells.length);
-      frame.cells.forEach((cell, index) => {
-        const p = toWorld(cell.x, cell.y); dummy.position.set(p.x, -.19, p.z); dummy.rotation.set(0, 0, 0); dummy.scale.set(.995, .27, .995); dummy.updateMatrix(); rim.setMatrixAt(index, dummy.matrix);
-      });
-      rim.receiveShadow = true; terrainGroup.add(rim);
-      groups.forEach((groupCells, groupIndex) => {
-        if (!groupCells.length) return;
-        const tiles = new THREE.InstancedMesh(hex, materials[groupIndex], groupCells.length);
-        groupCells.forEach((cell, index) => {
-          const p = toWorld(cell.x, cell.y); dummy.position.set(p.x, -.035, p.z); dummy.rotation.set(0, 0, 0); dummy.scale.set(.94, .16, .94); dummy.updateMatrix(); tiles.setMatrixAt(index, dummy.matrix);
-          const tint = new THREE.Color().setHSL(groupIndex === 2 ? .54 : .045, groupIndex === 2 ? .25 : .28, .68 + rand(cell.q * 11 + cell.r * 7 + 91) * .22);
-          tiles.setColorAt(index, tint);
-        });
-        tiles.receiveShadow = true; terrainGroup.add(tiles);
-      });
-      if (frame.routeLinks.length) {
-        const links = new THREE.InstancedMesh(box, material("#ffb06e", { emissive: "#f15b15", emissiveIntensity: .8, roughness: .7 }), frame.routeLinks.length);
-        frame.routeLinks.forEach((link, index) => {
-          const from = toWorld(link.from.x, link.from.y), to = toWorld(link.to.x, link.to.y), delta = to.clone().sub(from);
-          dummy.position.copy(from).add(to).multiplyScalar(.5); dummy.position.y = .07;
-          dummy.rotation.set(0, Math.atan2(delta.x, delta.z), 0); dummy.scale.set(.1, .015, delta.length()); dummy.updateMatrix(); links.setMatrixAt(index, dummy.matrix);
-        });
-        terrainGroup.add(links);
-      }
-      // Narrow illuminated center markings make the threatening corridor readable.
-      const pathCells = frame.cells.filter(cell => cell.path);
-      if (pathCells.length) {
-        const markers = new THREE.InstancedMesh(hex, amber, pathCells.length);
-        pathCells.forEach((cell, index) => { const p = toWorld(cell.x, cell.y); dummy.position.set(p.x, .08, p.z); dummy.rotation.set(0, 0, 0); dummy.scale.set(.14, .02, .14); dummy.updateMatrix(); markers.setMatrixAt(index, dummy.matrix); });
-        terrainGroup.add(markers);
-      }
-    }
+    const shadowMaterial = new THREE.ShadowMaterial({opacity:.32});
+    disposableMaterials.add(shadowMaterial);
+    const receiver = mesh(scene,plane,shadowMaterial,[0,0,0],[100,100,1],false);
+    receiver.rotation.x = -Math.PI/2;
+    receiver.receiveShadow = true;
     // These materials are exclusive to towers; city and terrain retain their own palette.
     const towerShadow = material("#354753", { metalness: .58, roughness: .47 });
     const towerSteel = material("#788b95", { metalness: .58, roughness: .42 });
@@ -169,12 +120,12 @@
       ice:"#8fcbdc", chain:"#ad94d0", flame:"#d67b61", gamma:"#8dbd82",
       resonator:"#cfb66c", cannon:"#b8a991"
     };
-    function createTower(type) {
+    function createTower(type, level) {
       const color = towerColors[type] || "#91b6c3";
       const lamp = material(color, { emissive: color, emissiveIntensity: .24, metalness: .25, roughness: .48 });
       const group = new THREE.Group(), head = new THREE.Group(); group.add(head); head.position.y = .67;
-      mesh(group, hex, towerShadow, [0, .16, 0], [.62, .3, .62]);
-      mesh(group, hex, towerSteel, [0, .36, 0], [.46, .16, .46]);
+      mesh(group, cylinder, towerShadow, [0, .16, 0], [.62, .3, .62]);
+      mesh(group, cylinder, towerSteel, [0, .36, 0], [.46, .16, .46]);
       for (let index = 0; index < 3; index++) { const a = index * Math.PI * 2 / 3; mesh(group, box, towerShadow, [Math.cos(a) * .48, .3, Math.sin(a) * .48], [.18, .38, .18]); }
       const tint = type === "ice" ? material("#8eeeff", { emissive: "#258bb7", emissiveIntensity: .25, metalness: .35 }) : type === "aegis" ? lamp : towerEdge;
       mesh(head, box, towerShadow, [0, 0, 0], [.65, .29, .65]);
@@ -192,12 +143,33 @@
         }
         mesh(head, sphere, lamp, [0, .49, 0], [.14, .12, .14], false);
         const radar = mesh(head, box, lamp, [0, .61, 0], [.48, .04, .11], false); group.userData.radar = radar;
+      } else if (["gamma","chain","resonator"].includes(type)) {
+        mesh(head, sphere, lamp, [0,.36,0], [.27,.27,.27]);
+        const count = {gamma:2, chain:3, resonator:4}[type];
+        for (let i=0; i<count; i++) {
+          const a = Math.PI*2*i/count;
+          mesh(head,cylinder,towerSteel,[.4*Math.cos(a),.23,.4*Math.sin(a)],[.08,.52,.08]);
+          mesh(head,sphere,lamp,[.4*Math.cos(a),.51,.4*Math.sin(a)],[.1,.1,.1]);
+        }
+        for(let i=0;i<level;i++) ring(head,.48, color,.1+i*.13);
+      } else if (type === "outpost" || type === "sniper") {
+        mesh(head,cylinder,towerShadow,[0,0,0],[.54,.18,.54]);
+        for(let i=0;i<level+1;i++) {
+          const x=(i-level/2)*.23;
+          mesh(head,sphere,lamp,[x,.16,.08],[.11,.13,.11]);
+          mesh(head,cylinder,metal,[x,.12,.36],[.035,.49,.035]).rotation.x=Math.PI/2;
+        }
+        if(type==="outpost") mesh(head,cylinder,white,[-.35,.39,-.22],[.035,.9,.035]);
       } else {
         mesh(head, box, tint, [0, .13, .1], [.42, .34, .72]);
-        for (const side of [-1, 1]) {
-          const barrel = mesh(head, box, towerShadow, [side * .15, .15, .69], [.13, .13, .85]);
-          mesh(head, box, lamp, [side * .15, .23, .69], [.055, .035, .8], false);
+        const count = type === "artillery" ? level : 1;
+        for (let i=0;i<count;i++) {
+          const x = (i-(count-1)/2)*.23;
+          const radius = type==="cannon" ? .17 : .1;
+          const barrel = mesh(head,cylinder,towerShadow,[x,.15,.63],[radius,type==="cannon"?1.2:.85,radius]);
+          barrel.rotation.x = Math.PI/2;
           barrel.userData.restZ = barrel.position.z; barrels.push(barrel);
+          if(type==="flame") mesh(head,sphere,lamp,[0,.15,1],[.19,.19,.16]);
         }
         mesh(head, sphere, lamp, [0, .34, .04], [.08, .08, .08], false);
       }
@@ -208,12 +180,6 @@
       const muzzle = mesh(head, sphere, amber, [0, .12, 1.15], [.11, .11, .11], false); muzzle.visible = false;
       group.userData = { ...group.userData, head, barrels, muzzle, indicator, type, lastAngle: 0 };
       modelGroup.add(group); return group;
-    }
-    function wingGeometry(side) {
-      return geom(`wing-${side}`, () => {
-        const geometry = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([0, 0, .12, side * 1.2, .05, -.28, side * .62, 0, .62, 0, 0, .12, side * .62, 0, .62, side * .2, 0, .45], 3));
-        geometry.computeVertexNormals(); return geometry;
-      });
     }
     function createEnemy(view) {
       const poolKey = `${view.type}:${+view.air}:${+view.boss}`;
@@ -228,7 +194,7 @@
       if (view.air) {
         for (const side of [-1, 1]) {
           const hinge = new THREE.Group(); hinge.position.set(side * .16, .44, -.03); anatomy.add(hinge);
-          mesh(hinge, wingGeometry(side), material(view.color || "#d18455", { side: THREE.DoubleSide, roughness: .8 }), [0, 0, 0], [1, 1, 1]); wings.push({ hinge, side });
+          mesh(hinge, sphere, material(view.color || "#d18455", { side: THREE.DoubleSide, roughness: .8 }), [side * .53, 0, .1], [.62, .055, .35]).rotation.y = side * .22; wings.push({ hinge, side });
         }
         mesh(anatomy, crystal, armor, [0, .41, -.63], [.1, .1, .4]);
       } else {
@@ -274,7 +240,8 @@
       towers.forEach((group, id) => { if (!activeTowers.has(id)) { modelGroup.remove(group); towers.delete(id); } });
       frame.towers.forEach(view => {
         let group = towers.get(view.id);
-        if (!group) { group = createTower(view.type); towers.set(view.id, group); }
+        if (group && group.userData.level !== view.level) { modelGroup.remove(group); group = null; }
+        if (!group) { group = createTower(view.type, view.level); group.userData.level = view.level; towers.set(view.id, group); }
         const p = toWorld(view.x, view.y), data = group.userData;
         group.position.copy(p); group.userData.pick = { x: view.x, y: view.y };
         const tierScale = 1 + (view.level - 1) * .12; group.scale.setScalar(tierScale);
@@ -445,7 +412,7 @@
     }
     function render(frame) {
       if (disposed) return;
-      currentFrame = frame; updateCamera(frame); buildTerrain(frame); updateModels(frame); updateEffects(frame);
+      currentFrame = frame; updateCamera(frame); paintGround(project); updateModels(frame); updateEffects(frame);
       webgl.render(scene, camera);
       stats.drawCalls = webgl.info.render.calls; stats.triangles = webgl.info.render.triangles; stats.entities = frame.enemies.length + frame.towers.length;
       const now = performance.now(); sampleFrames++;

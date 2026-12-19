@@ -14,24 +14,7 @@ const GAME_DATA = {
     hard: { name: "Zor", description: "Daha kalabalık ve güçlü baskınlar; şehir daha fazla hasar alır.", health: 1.22, speed: 1.08, count: 1.12, cityDamage: 1.2, startingResources: .9, waveReward: 1.1 },
     nightmare: { name: "Kâbus", description: "Acımasız düşmanlar, hızlı hücumlar ve kısıtlı başlangıç kaynakları.", health: 1.48, speed: 1.16, count: 1.25, cityDamage: 1.45, startingResources: .78, waveReward: 1.25 },
   },
-  // Ayrı kayıtlı görsel dikey dilim. Kampanya dengesi değişmez.
-  demos: {
-    sarm3d: {
-      title: "Sarm · İlk Savunma",
-      towerIds: ["sniper", "ice", "aegis"],
-      map: { radius: 9, cityRadius: 2, gateCells: [], cameraLimit: { x: 450, y: 450 } },
-      route: { initialRouteCells: 7, initialRoutes: 1, selectionSchedule: { earlyWaveCount: 0, earlyWaveCells: 0, defaultWaveCells: 0, everyThreeWaves: 0, everySixWaves: 0 } },
-      fixedPath: [[0,-3],[0,-4],[1,-5],[2,-6],[3,-6],[4,-6],[5,-6]],
-      initialTowers: [{ type: "sniper", q: -1, r: -3, level: 2 }, { type: "ice", q: 2, r: -5, level: 2 }, { type: "aegis", q: 4, r: -5, level: 2 }],
-      enemyOverrides: { alpha: { hp: 260 } },
-      enemyTuning: { stages: [{ from: 1, through: 3, health: .5, speed: .6, shield: 1, upgradePressure: 0 }], introSpeedByWave: { 1: 1, 2: 1, 3: 1 } },
-      waves: [
-        { title: "1 · İlk Temas", desc: "Aurex sürüsü yaklaşıyor. Hazır kulelerini incele veya yeni savunma kur.", reward: [160, 25], groups: [{ type: "aurex", count: 8, gap: .9 }] },
-        { title: "2 · Gökyüzü Alarmı", desc: "Cindervane uçuşuna karşı Aegis, kara birliklerine karşı Kryon devrede.", reward: [200, 35], groups: [{ type: "rollox", count: 5, gap: 1.2 }, { type: "cindervane", count: 7, gap: .85, delay: 2 }] },
-        { title: "3 · Aurex Alpha", desc: "Kısa demo finali. Kulelerini yükselt ve Mira Saren'in yeteneklerini kullan.", reward: [260, 45], groups: [{ type: "alpha", count: 1, gap: 1 }, { type: "aurex", count: 6, gap: .8, delay: 2 }] },
-      ],
-    },
-  },
+  demos: { sarm3d: { waveLimit: 5 } },
 
   campaign: {
     title: "Galaktik Savunma Harekâtı",

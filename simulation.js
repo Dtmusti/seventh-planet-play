@@ -286,7 +286,6 @@ function applyEnemyThreatScaling(enemy, profile = enemyThreatProfile()) {
 }
 
 function scheduleSpecialEnemies() {
-  if (window.SARM_DEMO) return;
   const waveNumber = state.wave + 1, ordinarySpawns = [...state.spawns].sort((a, b) => a.at - b.at);
   const isFinalWave = waveNumber === WAVES.length;
   if (waveNumber <= 2 || ordinarySpawns.length < 12 || Math.random() > (isFinalWave ? .82 : .55)) return;
@@ -348,7 +347,6 @@ function riftSummonProfile() {
 }
 
 function scheduleRiftCallers() {
-  if (window.SARM_DEMO) return;
   const waveNumber = state.wave + 1;
   if (waveNumber < 10 || !state.spawns.length) return;
   const { caller } = riftSummonProfile();

@@ -1,53 +1,8 @@
 .menu-demo-link { display: block; padding: 13px; margin: 8px 0; text-align: center; color: #9deaff; text-decoration: none; border: 1px solid #365c70; border-radius: 8px; font-weight: 650; }
-body.sarm-demo { min-width: 0; background: radial-gradient(ellipse at 35% 0%,#24313a,transparent 55%),#0b1015; }
-.sarm-demo .app-shell { max-width: 1740px; padding: 24px 28px; }
-.sarm-demo .topbar { align-items: center; padding-bottom: 24px; border-bottom: 1px solid #304049; margin-bottom: 20px; }
-.sarm-demo .topbar h1 { font-size: clamp(24px,2.5vw,35px); font-weight: 650; letter-spacing: -.045em; }
-.sarm-demo .topbar .eyebrow { font-size: 10px; letter-spacing: .23em; color: #aebfc8; margin-bottom: 8px; }
 .sarm-demo #campaign-button { display: none; }
-.sarm-demo .stats { gap: 7px; }
-.sarm-demo .stats > span { border: 0; border-left: 1px solid #38464c; border-radius: 0; background: none; min-width: 80px; padding: 4px 14px; }
-.sarm-demo .stats strong { font-size: 21px; font-weight: 550; }
-.sarm-demo .stats small { font-size: 8px; color: #7eaaa3; }
-.sarm-demo .game-layout { grid-template-columns: 200px minmax(0,1fr) 230px; gap: 16px; }
-.sarm-demo .panel { min-height: 0; border-color: #2a3b44; border-radius: 12px; padding: 16px; background: #111b22; box-shadow: none; }
-.sarm-demo .panel h2 { font-size: 14px; letter-spacing: -.01em; }
-.sarm-demo .panel h3 { font-size: 12px; }
-.sarm-demo .panel .muted { font-size: 10px; line-height: 1.6; }
-.sarm-demo .tower-button { border-radius: 9px; border-color: #344650; background: #172731; }
-.sarm-demo .tower-button:hover,.sarm-demo .tower-button.active { border-color: #76dce4; background: #20404b; }
-.sarm-demo .ability-button { min-height: 48px; border-radius: 7px; }
-.sarm-demo .battlefield-column { gap: 10px; }
-.demo-stage-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 2px 2px 5px; }
-.demo-stage-head strong { color: #c8d5dc; font-size: 11px; font-weight: 600; letter-spacing: .025em; }
-.demo-stage-head p { color: #8195a2; font-size: 10px; margin: 5px 0 0; }
-.demo-stage-head a { white-space: nowrap; font-size: 10px; color: #9eb4bf; text-decoration: none; }
-.demo-live-dot { display: inline-block; margin-right: 7px; height: 5px; width: 5px; border-radius: 50%; background: #a8e4c9; box-shadow: 0 0 9px #94daba66; }
-.sarm-demo .battlefield-wrap { min-height: 0; height: clamp(400px,58vh,760px); border-radius: 12px; border-color: #45535c; background: #14151b; }
-.sarm-demo #battlefield { width: 100%; height: 100%; position: relative; z-index: 1; }
-.demo-webgl-ready #battlefield { opacity: 0; }
 .sarm-three-canvas { position: absolute; inset: 0; height: 100%; width: 100%; pointer-events: none; }
-.sarm-demo .battle-menu-button { top: 12px; left: 12px; font-size: 10px; border-color: #78899366; background: #111e25c9; }
-.sarm-demo .banner { z-index: 2; border-radius: 6px; font-size: 10px; line-height: 1.45; padding: 7px 12px; max-width: 88%; bottom: 12px; }
-.demo-camera-tools { position: absolute; z-index: 4; right: 12px; bottom: 54px; display: flex; flex-direction: column; gap: 5px; }
-.demo-camera-tools button { width: 35px; height: 35px; border: 1px solid #7b939b66; background: #0c1a22d9; color: #cde3eb; border-radius: 6px; cursor: pointer; font-size: 19px; touch-action: manipulation; }
 .demo-render-status { position: absolute; z-index: 3; top: 17px; right: 14px; font: 9px ui-monospace,monospace; letter-spacing: .025em; color: #b9cdd4; pointer-events: none; }
 .demo-render-status button { display: block; pointer-events: auto; margin-top: 5px; }
-.demo-control-dock { display: flex; align-items: stretch; gap: 7px; padding: 9px; border: 1px solid #2b414b; border-radius: 10px; background: #101d25; }
-.demo-control-dock #start-wave { flex: 1; margin: 0; min-height: 48px; border-radius: 6px; background: #c7e4d6; color: #122c28; font-size: 12px; font-weight: 750; border-color: #c7e4d6; }
-.demo-control-dock #pause-button,.demo-control-dock #new-operation { width: auto; margin: 0; padding: 7px 10px; font-size: 10px; border-radius: 6px; background: #182c38; }
-.demo-control-dock .speed-stat { padding: 4px 8px; min-width: 105px!important; border-left: 1px solid #3c505a; color: #a0b4bf; font-size: 9px; }
-.demo-control-dock .speed-stat strong { float: right; color: #dcebf2; font-size: 12px; }
-.demo-control-dock .speed-controls { padding: 0; border: 0; background: none; min-width: 0; margin-top: 4px; }
-.demo-control-dock .speed-controls button { width: 27px; height: 24px; }
-.demo-map-help { margin: 0 3px; color: #7c939f; font-size: 9px; line-height: 1.6; }
-.sarm-demo .cloud-account,.sarm-demo .command-panel > .divider,.sarm-demo .command-panel > h3,.sarm-demo .command-panel > .muted,.sarm-demo #city-buttons,.sarm-demo #perk-summary,.sarm-demo .shortcut-note,.sarm-demo .legend { display: none; }
-.sarm-demo .tower-info { font-size: 10px; }
-.sarm-demo .tower-info select { max-width: 100%; }
-.sarm-demo .wave-card { background: #172a35; border-color: #304751; font-size: 11px; }
-.sarm-demo .map-bottom-bar { display: none; }
-.sarm-demo .map-bottom-bar:has(.center-purchase-panel:not(.hidden)),.sarm-demo .map-bottom-bar:has(.route-panel:not(.hidden)),.sarm-demo .map-bottom-bar:has(.lab-panel:not(.hidden)) { display: grid; }
-.sarm-demo .app-shell > footer { color: #667c8b; font-size: 10px; padding: 15px 0; }
 .demo-completion { position: absolute; inset: 0; z-index: 10; display: grid; place-items: center; background: #07141bc9; backdrop-filter: blur(8px); }
 .demo-completion.hidden { display: none; }
 .demo-completion > div { max-width: 390px; padding: 26px; text-align: center; }
@@ -55,44 +10,9 @@ body.sarm-demo { min-width: 0; background: radial-gradient(ellipse at 35% 0%,#24
 .demo-completion p:not(.eyebrow) { color: #a4becb; font-size: 12px; line-height: 1.7; }
 .demo-completion button { display: block; width: 100%; min-height: 44px; margin: 20px 0 14px; border: 1px solid #9edbbf; border-radius: 6px; background: #b1d9c4; color: #18382f; font-weight: 750; cursor: pointer; }
 .demo-completion a { color: #9fb6c4; font-size: 11px; }
-@media(max-width:1200px) {
- .sarm-demo .app-shell { padding: 16px; }
- .sarm-demo .game-layout { grid-template-columns: 175px minmax(0,1fr); }
- .sarm-demo .command-panel { grid-column: 1/-1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
- .sarm-demo .command-panel > h2 { display: none; }
- .sarm-demo .topbar { gap: 15px; }
- .sarm-demo .stats > span { padding: 3px 9px; min-width: 65px; }
- .sarm-demo .stats strong { font-size: 17px; }
-}
-@media(max-width:740px) {
- .sarm-demo .app-shell { padding: 12px; }
- .sarm-demo .topbar { display: block; padding: 5px 0 12px; margin-bottom: 12px; }
- .sarm-demo .topbar h1 { font-size: 28px; }
- .sarm-demo .stats { justify-content: start; flex-wrap: nowrap; margin-top: 15px; gap: 0; }
- .sarm-demo .stats > span { flex: 1; padding: 0 8px; min-width: 0; font-size: 10px; }
- .sarm-demo .stats > span:first-child { padding-left: 0; border: 0; }
- .sarm-demo .stats strong { font-size: 15px; }
- .sarm-demo .stats small { display: none; }
- .sarm-demo .game-layout { display: flex; flex-direction: column; }
- .sarm-demo .battlefield-column { order: 0; width: 100%; }
- .sarm-demo .build-panel { order: 1; width: 100%; }
- .sarm-demo .command-panel { order: 2; width: 100%; display: block; }
- .sarm-demo .battlefield-wrap { height: clamp(290px,48svh,470px); }
- .sarm-demo .tower-buttons { grid-template-columns: repeat(3,minmax(0,1fr)); }
- .sarm-demo .tower-button { padding: 8px; font-size: 10px; }
- .sarm-demo .build-panel > h3,.sarm-demo .build-panel > .muted,.sarm-demo .build-panel > .divider { display: none; }
- .sarm-demo .ability-slot { display: inline-block; width: calc(50% - 3px); vertical-align: top; }
- .sarm-demo .ability-button { font-size: 11px; }
- .demo-control-dock { flex-wrap: wrap; }
- .demo-control-dock #start-wave { flex: 1 0 55%; }
- .demo-control-dock #pause-button { flex: 1; }
- .demo-control-dock #new-operation { flex: 1; }
- .demo-control-dock .speed-stat { min-width: 115px!important; flex: 1; }
- .demo-stage-head strong { font-size: 9px; }
- .demo-stage-head p { font-size: 9px; }
- .demo-stage-head a { font-size: 9px; }
- .demo-render-status { font-size: 8px; max-width: 65%; text-align: right; }
- .demo-map-help { font-size: 9px; }
- .demo-camera-tools button { width: 40px; height: 40px; }
- .sarm-demo .banner { font-size: 9px; }
-}
+.sarm-demo .cloud-account {display:none}
+.sarm-demo .battlefield-wrap {position:relative}
+.demo-webgl-ready #battlefield {opacity:1}
+.demo-render-status {background:#10212ae0;padding:5px 10px;border-radius:14px}
+.sarm-demo .battlefield-wrap {min-height:0}
+.sarm-demo #battlefield {height:clamp(480px,68vh,880px)}
